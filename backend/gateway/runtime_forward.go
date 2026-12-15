@@ -125,6 +125,7 @@ func (rt *Runtime) HandleForward(c *gin.Context, path string, kind protocolKind)
 			return
 		}
 	}
+	logModelExclusions(reqID, routes, filteredRoutes)
 	routes = filteredRoutes
 	// Automatic restrictions must never empty an otherwise valid route pool.
 	// This fail-open recovery is independent of retry/failover settings so a
@@ -218,7 +219,7 @@ func (rt *Runtime) HandleForward(c *gin.Context, path string, kind protocolKind)
 	routesTried := 0
 	prepareCache := &upstreamRequestPrepareCache{}
 	targetCache := &upstreamTargetRequestCache{}
-	adaptive := newAdaptiveRequest(group, requestedModel, reasoningEffort, path, reqID, thinkingEnabled, len(body), stream && virtualCacheEligible)
+	adaptive := newAdaptiveRequest(group, requestedModel, reasoningEffort, path, reqID, thinkingEnabled, len(body), virtualCacheEligible && !mappedMediaModel)
 	finishRecoveryProbe := func(routeID uint) {
 		if !affinity.Recovery || affinity.RecoveryRouteID != routeID {
 			return
@@ -229,10 +230,7 @@ func (rt *Runtime) HandleForward(c *gin.Context, path string, kind protocolKind)
 
 	for {
 		candidates := rt.sortRoutesWithAffinity(routes, groupsByChannel, group.RateSortDirection, time.Now(), exclude, &affinity, requestedModel)
-		candidates = rt.orderAdaptiveCandidates(candidates, adaptive, &affinity, routesTried == 0, time.Now())
-		candidates = rt.applyCacheHitRatePriority(candidates, group, affinity.PreferredRouteID)
-		candidates = rt.orderExplicitRoutePriorities(candidates, affinity.RecoveryRouteID)
-		candidates = rt.filterPreviouslyFailedRequestRoutes(candidates, &affinity)
+		candidates = rt.orderDispatchCandidates(candidates, adaptive, &affinity, routesTried == 0, time.Now())
 		if len(candidates) == 0 {
 			if routesTried == 0 {
 				rt.failNoRoutes(c, key, group, diagnosticRoutes, requestedModel, path, kind, stream, "no schedulable routes", adaptive)
@@ -434,6 +432,9 @@ func (rt *Runtime) HandleForward(c *gin.Context, path string, kind protocolKind)
 				status, respHeaders, respBody, firstTokenMS, fwdErr = rt.forwardOnce(
 					c.Request.Context(), c, target, upstreamPath, c.Request.Method, c.Request.Header, fwdBody, false, upstreamKind, attemptFTTimeout,
 				)
+				if firstTokenMS != nil && !rt.isFirstTokenTimeout(fwdErr) {
+					observation.firstAt(float64(*firstTokenMS))
+				}
 				_ = usageMeta.ResponseModel.ObserveBody(respBody, nil)
 			}
 			duration := time.Since(start).Milliseconds()

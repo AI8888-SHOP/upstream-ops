@@ -34,8 +34,12 @@ func (rt *Runtime) recordUsage(
 	if priceModel == "" {
 		priceModel = requestedModel
 	}
+	rt.unsupported.observe(route, priceModel, status, success, errInfo.UpstreamBody, time.Now())
 	// 对齐 sub2api RecordUsage：OpenAI 总输入含 cache 明细 → 拆互斥桶再计费/落库
 	tokens = NormalizeUsageBuckets(tokens, protocol.Kind(meta.UpstreamProtocol))
+	if success && meta.AttemptStatus != "canceled" && c.Request.Context().Err() == nil {
+		meta.SchedulerObservation.recordCache(tokens, time.Now())
+	}
 	pricing := rt.Pricing.Resolve(priceModel)
 	cost := CalculateCost(pricing, tokens, rate, billingRate)
 	reqType := storage.GatewayRequestTypeSync
@@ -120,8 +124,15 @@ func (rt *Runtime) recordUsage(
 	if !winnerCost {
 		estimatedExtraCost = cost.ActualCost
 	}
+	decision := meta.SchedulingDecision
+	if left := requestAttemptsRemaining(c.Request.Context(), group.RequestMaxAttempts); decision != nil && left >= 0 {
+		snapshot := *decision
+		snapshot.AttemptLimit = clampRequestMaxAttempts(group.RequestMaxAttempts)
+		snapshot.Remaining = &left
+		decision = &snapshot
+	}
 	item := &storage.GatewayUsageLog{
-		SchedulingDecision: meta.SchedulingDecision.json(),
+		SchedulingDecision: decision.json(),
 		GatewayGroupID:     group.ID,
 		GatewayKeyID:       key.ID,
 		RouteID:            route.ID,

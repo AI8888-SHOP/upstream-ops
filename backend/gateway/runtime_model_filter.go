@@ -3,6 +3,7 @@ package gateway
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/bejix/upstream-ops/backend/storage"
 )
@@ -25,9 +26,7 @@ func (rt *Runtime) filterRoutesForRequestedModel(
 	providerCache := make(map[uint]*storage.GatewayProvider)
 	for _, route := range routes {
 		upstreamModel := requestedModel
-		// Legacy/all-model monitor routes need no mapping parse on this hot path.
-		if requestedModel != "" && (route.NormalizeSourceKind() == storage.GatewayRouteSourceProvider ||
-			(route.ModelPolicy != "" && route.ModelPolicy != storage.GatewayProviderModelPolicyAll)) {
+		if requestedModel != "" {
 			if resolved, _ := ResolveModel(requestedModel, ParseModelMapping(route.ModelMappingJSON), groupMapping); resolved != "" {
 				upstreamModel = resolved
 			}
@@ -36,6 +35,9 @@ func (rt *Runtime) filterRoutesForRequestedModel(
 		// evaluate. Generation requests are filtered before sorting, recovery,
 		// retries or hedging, so none of those paths can bypass an allowlist.
 		if requestedModel != "" {
+			if rt != nil && rt.Service != nil && rt.unsupported.blocked(exclusionFor(&route, upstreamModel), time.Now()) {
+				continue
+			}
 			allowed, err := RouteAllowsUpstreamModel(&route, upstreamModel)
 			if err != nil {
 				return nil, fmt.Errorf("route %d model policy: %w", route.ID, err)

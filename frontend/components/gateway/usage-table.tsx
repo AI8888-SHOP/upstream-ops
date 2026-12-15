@@ -1433,7 +1433,7 @@ function SchedulingDecision({ value }: { value?: string }) {
   } catch { return null }
   const number = (key: string) => typeof decision[key] === "number" && Number.isFinite(decision[key]) ? decision[key] as number : 0
   const reasons: Record<string, string> = {
-    target_cost: "首字达标，优先低倍率", latency: "综合首字、失败率及负载优选",
+    cache_ttft_rate: "缓存命中率优先，再比首字延迟和倍率", target_cost: "首字达标，优先低倍率", latency: "综合首字、失败率及负载优选",
     affinity: "保留表现接近的会话渠道", exploration: "范围内低样本探索",
     cold_start: "样本不足，使用保守估计", recovery: "原会话渠道恢复探测",
   }
@@ -1447,7 +1447,10 @@ function SchedulingDecision({ value }: { value?: string }) {
       </TooltipTrigger>
       <TooltipContent side="left" className="max-w-xs space-y-1 p-3 text-xs">
         <p>{reason ?? "动态选路"}</p>
+        {number("attempt_limit") > 0 && <p>请求尝试上限 {number("attempt_limit")} · 记录时剩余 {number("remaining_at_log")}</p>}
         <p>倍率 {number("rate")} / 本次上限 {number("ceiling")}</p>
+        {number("rank") > 0 && <p>候选排名 {number("rank")} · 缓存命中率 {number("cache_input_tokens") > 0 ? (100 * number("cache_hit_ratio")).toFixed(2) + "%" : "暂无样本"}</p>}
+        {Array.isArray(decision.over_limit) && decision.over_limit.length > 0 && <p>倍率过滤路线 {decision.over_limit.filter(id => typeof id === "number").join(", ")}</p>}
         <p>首字窗口 {number("window_minutes")} 分钟：{number("first_samples")} 次有效首字；结果窗口 {number("failure_window_minutes") || number("window_minutes")} 分钟：{number("samples")} 次完成</p>
         <p>首字均值 {formatDurationMS(number("mean_ms"))} / P90 ≈ {formatDurationMS(number("p90_ms"))}</p>
         <p>平滑失败率 {number("failure_percent").toFixed(1)}%，综合等待评分 {formatDurationMS(number("estimated_ms"))}</p>

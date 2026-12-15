@@ -348,11 +348,8 @@ func (rt *Runtime) handleForwardCoordinated(req coordinatedForwardRequest) {
 	}
 	groupsByChannel := rt.loadGroupsByChannel(req.c.Request.Context(), req.routes)
 	candidates := rt.sortRoutesWithAffinity(req.routes, groupsByChannel, req.group.RateSortDirection, time.Now(), nil, &req.affinity, req.requestedModel)
-	adaptive := newAdaptiveRequest(req.group, req.requestedModel, req.reasoningEffort, req.path, req.requestID, req.thinkingEnabled, len(req.body), req.stream && req.virtualCacheEligible)
-	candidates = rt.orderAdaptiveCandidates(candidates, adaptive, &req.affinity, true, time.Now())
-	candidates = rt.applyCacheHitRatePriority(candidates, req.group, req.affinity.PreferredRouteID)
-	candidates = rt.orderExplicitRoutePriorities(candidates, req.affinity.RecoveryRouteID)
-	candidates = rt.filterPreviouslyFailedRequestRoutes(candidates, &req.affinity)
+	adaptive := newAdaptiveRequest(req.group, req.requestedModel, req.reasoningEffort, req.path, req.requestID, req.thinkingEnabled, len(req.body), req.virtualCacheEligible)
+	candidates = rt.orderDispatchCandidates(candidates, adaptive, &req.affinity, true, time.Now())
 	if req.affinity.Recovery && req.hedgeActive {
 		// A cooled route must complete its single recovery probe before any
 		// concurrent hedge is launched; fallback resumes after that probe fails.
@@ -799,6 +796,9 @@ func (rt *Runtime) runCoordinatedNonStreamAttempt(ctx context.Context, req *coor
 		attempt.ForwardBody, false, attempt.UpstreamKind, timeout,
 	)
 	attempt.DurationMS = time.Since(attempt.StartedAt).Milliseconds()
+	if attempt.FirstTokenMS != nil && !rt.isFirstTokenTimeout(attempt.Err) {
+		attempt.UsageMeta.SchedulerObservation.firstAt(float64(*attempt.FirstTokenMS))
+	}
 	modelValidation := acceptedValidation()
 	_ = attempt.UsageMeta.ResponseModel.ObserveBody(attempt.UpstreamBody, func(model string) error {
 		modelValidation = req.validator.ValidateResponseModel(string(req.kind), req.requestedModel, model)

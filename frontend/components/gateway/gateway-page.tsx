@@ -158,6 +158,8 @@ export function GatewayPage() {
   const [usageSourceGroupFilter, setUsageSourceGroupFilter] = useState("all")
   const [usageTimeline, setUsageTimeline] = useState<GatewayUsageTimelinePoint[]>([])
   const [groupOverview, setGroupOverview] = useState<GatewayGroupUsageOverview | null>(null)
+  const [overviewTime, setOverviewTime] = useState("")
+  const [overviewStale, setOverviewStale] = useState(false)
   const [groupOverviewNonce, setGroupOverviewNonce] = useState(0)
   const [usageRequestIDFilter, setUsageRequestIDFilter] = useState("")
   /** all | success | client | fail | multi | multi_success | multi_fail */
@@ -225,20 +227,59 @@ export function GatewayPage() {
     return res.items ?? []
   }, [])
 
+  const overviewGroupRef = useRef<number | null>(null)
   useEffect(() => {
-    if (!selectedGroupID) {
+    if (overviewGroupRef.current !== selectedGroupID) {
+      overviewGroupRef.current = selectedGroupID
       setGroupOverview(null)
+      setOverviewTime("")
+      setOverviewStale(false)
+    }
+    if (!selectedGroupID) {
       return
     }
     let cancelled = false
-    void apiFetch<GatewayGroupUsageOverview>(`/gateway/groups/${selectedGroupID}/overview`)
-      .then((value) => {
-        if (!cancelled) setGroupOverview(value)
-      })
-      .catch(() => {
-        if (!cancelled) setGroupOverview(null)
-      })
-    return () => { cancelled = true }
+    let loading = false
+    let activeController: AbortController | null = null
+    let timeoutID: number | undefined
+    const refreshOverview = async () => {
+      if (document.hidden || cancelled || loading) return
+      loading = true
+      const controller = new AbortController()
+      activeController = controller
+      timeoutID = window.setTimeout(() => controller.abort(), 8000)
+      try {
+        const value = await apiFetch<GatewayGroupUsageOverview>(`/gateway/groups/${selectedGroupID}/overview`, { signal: controller.signal })
+        if (!cancelled) {
+          setGroupOverview(value)
+          setOverviewTime(new Date().toLocaleTimeString())
+          setOverviewStale(false)
+        }
+      } catch {
+        if (!cancelled && !document.hidden) setOverviewStale(true)
+      } finally {
+        if (timeoutID !== undefined) window.clearTimeout(timeoutID)
+        if (activeController === controller) activeController = null
+        loading = false
+      }
+    }
+    void refreshOverview()
+    const timer = window.setInterval(refreshOverview, 10000)
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        activeController?.abort()
+      } else {
+        void refreshOverview()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      cancelled = true
+      activeController?.abort()
+      if (timeoutID !== undefined) window.clearTimeout(timeoutID)
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
   }, [selectedGroupID, groupOverviewNonce])
 
   const loadGroups = useCallback(async () => {
@@ -2076,11 +2117,16 @@ export function GatewayPage() {
                     </Button>
                   </div>
 
+                  {overviewStale && !groupOverview ? (
+                    <div className="rounded-md border border-dashed px-3 py-3 text-xs text-muted-foreground">
+                      近 1 小时统计暂时加载失败，系统会继续重试。
+                    </div>
+                  ) : null}
                   {groupOverview ? (
                     <Card className="border-border shadow-none">
                       <CardContent className="space-y-3 p-3 sm:p-4">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="text-sm font-medium">当前有效分组 <span className="text-xs font-normal text-muted-foreground">（近 1 小时）</span></div>
+                          <div className="text-sm font-medium">当前有效分组 <span className="text-xs font-normal text-muted-foreground">（近 1 小时） · 上次刷新 {overviewTime}{overviewStale ? " · 刷新失败，显示上次结果" : ""}</span></div>
                           <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
                             <span>有效分组 {groupOverview.active_source_groups?.length ?? 0}</span>
                             <span>近 1 小时请求 {groupOverview.totals?.total_requests ?? 0}</span>

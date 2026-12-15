@@ -2,7 +2,9 @@ package gateway
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"sync"
@@ -41,21 +43,21 @@ type streamPrefixGateWriter struct {
 	downstream gin.ResponseWriter
 	validator  *streamResponseValidator
 
-	mu        sync.Mutex
-	header    http.Header
-	status    int
-	size      int
-	buffer    []byte
-	ready     chan validationResult
-	decision  chan struct{}
-	decided   bool
-	winner    bool
-	committed bool
-	commitErr error
-	finished  bool
-	rejection validationResult
-	lateMatch validationResult
-	timer     *timeTimer
+	mu           sync.Mutex
+	header       http.Header
+	status       int
+	size         int
+	buffer       []byte
+	ready        chan validationResult
+	decision     chan struct{}
+	decided      bool
+	winner       bool
+	committed    bool
+	commitErr    error
+	finished     bool
+	rejection    validationResult
+	lateMatch    validationResult
+	timer        *timeTimer
 	virtualCache *virtualCacheSSETransformer
 }
 
@@ -101,6 +103,27 @@ func (g *streamPrefixGateWriter) WriteHeaderNow() {
 	g.mu.Unlock()
 }
 
+// Drop only complete SSE comment events at a known frame boundary.
+// Partial frames and any event containing data must reach the validator intact.
+func pureHeartbeatBatch(p []byte) bool {
+	if len(p) == 0 || p[0] != ':' {
+		return false
+	}
+	blank := false
+	for len(p) > 0 {
+		line, tail, ok := bytes.Cut(p, []byte("\n"))
+		if !ok {
+			return false
+		}
+		line = bytes.TrimSuffix(line, []byte("\r"))
+		blank = len(line) == 0
+		if !blank && line[0] != ':' {
+			return false
+		}
+		p = tail
+	}
+	return blank
+}
 func (g *streamPrefixGateWriter) Write(payload []byte) (int, error) {
 	if len(payload) == 0 {
 		return 0, nil
@@ -131,19 +154,24 @@ func (g *streamPrefixGateWriter) Write(payload []byte) (int, error) {
 	if g.size < 0 {
 		g.size = 0
 	}
-	g.size += len(payload)
 	responsesPrefixHeld := g.validator.holdsResponsesPrefix()
+	if responsesPrefixHeld && (len(g.buffer) == 0 || bytes.HasSuffix(g.buffer, []byte("\n\n")) || bytes.HasSuffix(g.buffer, []byte("\r\n\r\n"))) && pureHeartbeatBatch(payload) {
+		g.mu.Unlock()
+		return len(payload), nil
+	}
+	g.size += len(payload)
 	bufferWouldOverflow := responsesPrefixHeld && len(g.buffer)+len(payload) > maxResponsesPreCommitBytes
 	if bufferWouldOverflow {
+		buffered := len(g.buffer)
 		g.stopTimerLocked()
 		g.mu.Unlock()
-		return 0, errStreamGateBufferLimit
+		return 0, fmt.Errorf("%w: aggregate buffered=%d incoming=%d limit=%d", errStreamGateBufferLimit, buffered, len(payload), maxResponsesPreCommitBytes)
 	}
 	result := g.validator.Consume(payload)
 	if g.validator.responsesPreCommitOverflow() {
 		g.stopTimerLocked()
 		g.mu.Unlock()
-		return 0, errStreamGateBufferLimit
+		return 0, fmt.Errorf("%w: incomplete frame limit=%d", errStreamGateBufferLimit, maxResponsesPreCommitBytes)
 	}
 	if result.IsRejected() && !result.PostCommit {
 		g.rejection = result

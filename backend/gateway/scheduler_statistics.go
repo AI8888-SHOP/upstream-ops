@@ -26,6 +26,8 @@ type schedulerStatsKey struct {
 var schedulerLatencyBounds = [...]float64{250, 500, 1000, 2000, 4000, 8000, 12000, 16000, 24000, 32000, 60000, 120000, 300000, 600000, 1800000}
 
 type schedulerBucket struct {
+	CacheSamples               uint32
+	CacheRead, CacheTotal      float64
 	minute                     int64
 	completed, failures, first uint32
 	sumMS                      float64
@@ -42,6 +44,9 @@ type schedulerStatistics struct {
 	lru  list.List
 }
 type schedulerEstimate struct {
+	CacheSamples, CacheWindow  int
+	Successes                  int
+	CacheRead, CacheTotal      float64
 	Samples                    int
 	FirstSamples               int
 	Window                     int
@@ -106,18 +111,25 @@ func (s *schedulerStatistics) estimate(key schedulerStatsKey, now time.Time, win
 	defer s.mu.Unlock()
 	element := s.keys[key]
 	if element == nil {
-		return schedulerEstimate{Window: window, FailureWindow: window}
+		return schedulerEstimate{Window: window, FailureWindow: window, CacheWindow: window}
 	}
 	series := element.Value.(*schedulerSeries)
 	result := series.estimate(now, window)
-	if result.FirstSamples < minimum || result.Samples < minimum {
+	if result.FirstSamples < minimum || result.Samples < minimum || result.CacheSamples == 0 {
 		history := series.estimate(now, schedulerHistoryMinutes)
+		// A measured zero is fresh evidence. Borrow historical usage only
+		// when the recent window has no usable input tokens at all.
+		if result.CacheSamples == 0 && history.CacheSamples > 0 {
+			result.CacheRead, result.CacheTotal = history.CacheRead, history.CacheTotal
+			result.CacheSamples, result.CacheWindow = history.CacheSamples, history.CacheWindow
+		}
 		// No first token is exactly what an outage looks like. Borrow latency
 		// history without erasing a sufficiently sampled recent failure window.
 		if result.FirstSamples < minimum {
 			result.FirstSamples, result.MeanMS, result.P90MS, result.Window = history.FirstSamples, history.MeanMS, history.P90MS, history.Window
 		}
 		if result.Samples < minimum {
+			result.Successes = history.Successes
 			result.Samples, result.FailureRate, result.FailureWaitMS, result.FailureWindow = history.Samples, history.FailureRate, history.FailureWaitMS, history.Window
 		}
 	}
@@ -125,7 +137,7 @@ func (s *schedulerStatistics) estimate(key schedulerStatsKey, now time.Time, win
 }
 
 func (s *schedulerSeries) estimate(now time.Time, window int) schedulerEstimate {
-	result := schedulerEstimate{Window: window, FailureWindow: window}
+	result := schedulerEstimate{Window: window, FailureWindow: window, CacheWindow: window}
 	minute := now.Unix() / 60
 	var first, sum, completed, failures, failureWait float64
 	var histogram [len(schedulerLatencyBounds)]float64
@@ -136,6 +148,10 @@ func (s *schedulerSeries) estimate(now time.Time, window int) schedulerEstimate 
 			continue
 		}
 		weight := math.Exp2(-float64(age) / math.Max(1, float64(window)/2))
+		result.CacheSamples += int(b.CacheSamples)
+		result.CacheRead += b.CacheRead
+		result.CacheTotal += b.CacheTotal
+		result.Successes += int(b.completed) - int(b.failures)
 		result.Samples += int(b.completed)
 		result.FirstSamples += int(b.first)
 		first += float64(b.first) * weight
@@ -168,7 +184,39 @@ func (s *schedulerSeries) estimate(now time.Time, window int) schedulerEstimate 
 
 // first and finish have separate once guards: streams contribute TTFT as soon
 // as visible output reaches the client, while reliability is recorded at end.
+// Record normalized upstream usage before settlement and virtual cache adjustments.
+func (o *schedulerObservation) recordCache(t UsageTokens, now time.Time) {
+	if o == nil || !o.upstreamStarted.Load() || t.CacheReadTokens < 0 || t.InputTokens < 0 || t.CacheCreationTokens < 0 {
+		return
+	}
+	total := float64(t.InputTokens) + float64(t.CacheReadTokens) + float64(t.CacheCreationTokens)
+	if total <= 0 {
+		return
+	}
+	o.cacheOnce.Do(func() {
+		s := o.stats
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		el := s.keys[o.key]
+		if el == nil {
+			return
+		}
+		minute := now.Unix() / 60
+		b := &el.Value.(*schedulerSeries).buckets[minute%schedulerHistoryMinutes]
+		if b.minute != minute {
+			if b.minute > minute {
+				return
+			}
+			*b = schedulerBucket{minute: minute}
+		}
+		b.CacheSamples++
+		b.CacheRead += float64(t.CacheReadTokens)
+		b.CacheTotal += total
+	})
+}
+
 type schedulerObservation struct {
+	cacheOnce             sync.Once
 	stats                 *schedulerStatistics
 	key                   schedulerStatsKey
 	started               time.Time
@@ -194,12 +242,19 @@ func (o *schedulerObservation) markUpstreamStarted() {
 	}
 }
 func (o *schedulerObservation) first() {
+	if o == nil {
+		return
+	}
+	o.firstAt(float64(time.Since(o.started).Microseconds()) / 1000)
+}
+
+// firstAt records the measured upstream first-byte latency for buffered HTTP.
+func (o *schedulerObservation) firstAt(ms float64) {
 	if o == nil || !o.upstreamStarted.Load() {
 		return
 	}
 	o.firstOnce.Do(func() {
 		o.hasFirst.Store(true)
-		ms := float64(time.Since(o.started).Microseconds()) / 1000
 		o.stats.record(o.key, time.Now(), &ms, nil)
 	})
 }

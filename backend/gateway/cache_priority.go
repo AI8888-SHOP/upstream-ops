@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"sort"
+	"time"
 
 	"github.com/bejix/upstream-ops/backend/storage"
 )
@@ -114,6 +115,69 @@ func (rt *Runtime) rankCachePriority(segment []ScoredRoute, minimum int, neutral
 //   - 会话亲和（affinity）锁定的路由保持普通分区首位，避免打断正在复用的
 //     上游 prompt 缓存；
 //   - 价格上限、冷却、黑名单等过滤已在更早的阶段完成，这里只调整相对顺序。
+
+// rotateCachePriorityShare applies only the configured traffic share to an
+// already ranked candidate list. Balanced mode supplies request/model-specific
+// cache scores, so it must not be sorted by the older channel-wide aggregate.
+func (rt *Runtime) rotateCachePriorityShare(candidates []ScoredRoute, group *storage.GatewayGroup, recoveryRouteID uint, affinity *routeAffinityContext) []ScoredRoute {
+	if len(candidates) < 2 || group == nil || !group.CacheHitRatePriorityEnabled {
+		return candidates
+	}
+	share := cachePriorityShare(group)
+	if share >= 100 {
+		return candidates
+	}
+	boundary := len(candidates)
+	for i, c := range candidates {
+		if c.Route.FallbackOnly {
+			boundary = i
+			break
+		}
+	}
+	normal := candidates[:boundary]
+	reserve := candidates[boundary:]
+	var failed map[uint]struct{}
+	if rt != nil && rt.Service != nil && affinity != nil && len(affinity.RetryKeys) > 0 {
+		failed = rt.Service.lookupRequestRouteFailures(affinity.RetryKeys, time.Now())
+	}
+	minSamples := 10
+	if group.SchedulingMinSamples > 0 {
+		minSamples = schedulerPositive(group.SchedulingMinSamples, 10, 1000)
+	}
+	pinned := make([]ScoredRoute, 0, 1)
+	start := 0
+	if len(normal) > 0 && recoveryRouteID != 0 && normal[0].Route.ID == recoveryRouteID {
+		pinned = append(pinned, normal[0])
+		start = 1
+	}
+	eligible := make([]ScoredRoute, 0, len(normal)-start)
+	deferred := make([]ScoredRoute, 0, len(normal)-start)
+	for _, c := range normal[start:] {
+		_, requestFailed := failed[c.Route.ID]
+		recentOutage := c.Decision != nil && c.Decision.Samples >= minSamples && c.Decision.Successes == 0
+		if c.Decision != nil && recentOutage || requestFailed || rt.cachePrioritySaturated(c) {
+			deferred = append(deferred, c)
+		} else {
+			eligible = append(eligible, c)
+		}
+	}
+	if len(eligible) > 1 {
+		if slot := rt.nextCachePrioritySlot(group.ID); slot >= uint64(share) {
+			offset := int(slot) - share
+			rotate := 1 + offset%(len(eligible)-1)
+			rotated := append([]ScoredRoute(nil), eligible[rotate:]...)
+			rotated = append(rotated, eligible[:rotate]...)
+			eligible = rotated
+		}
+	}
+	ordered := make([]ScoredRoute, 0, len(candidates))
+	ordered = append(ordered, pinned...)
+	ordered = append(ordered, eligible...)
+	ordered = append(ordered, deferred...)
+	ordered = append(ordered, reserve...)
+	return ordered
+}
+
 func (rt *Runtime) applyCacheHitRatePriority(candidates []ScoredRoute, group *storage.GatewayGroup, preferredRouteID uint) []ScoredRoute {
 	if len(candidates) < 2 || group == nil || !group.CacheHitRatePriorityEnabled {
 		return candidates

@@ -13,6 +13,15 @@ import (
 )
 
 type schedulingDecision struct {
+	CacheSamples   int     `json:"cache_samples"`
+	CacheWindow    int     `json:"cache_window_minutes"`
+	AttemptLimit   int     `json:"attempt_limit,omitempty"`
+	Remaining      *int    `json:"remaining_at_log,omitempty"`
+	Successes      int     `json:"successes"`
+	CacheHit       float64 `json:"cache_hit_ratio"`
+	CacheInput     float64 `json:"cache_input_tokens"`
+	Rank           int     `json:"rank"`
+	OverLimit      []uint  `json:"over_limit,omitempty"`
 	Mode           string  `json:"mode"`
 	Reason         string  `json:"reason"`
 	Rate           float64 `json:"rate"`
@@ -144,6 +153,32 @@ type adaptiveCandidate struct {
 	trained     bool
 }
 
+// orderDispatchCandidates is shared by the sequential and coordinated paths.
+// Balanced already compares request-specific cache, TTFT and price. Replaying
+// the legacy channel summary here would undo that order. Rank denotes position
+// in this candidate list, not an attempt number (retries may reuse a route).
+func (rt *Runtime) orderDispatchCandidates(candidates []ScoredRoute, r *adaptiveRequest, affinity *routeAffinityContext, initial bool, now time.Time) []ScoredRoute {
+	var preferred, recovery uint
+	if affinity != nil {
+		preferred, recovery = affinity.PreferredRouteID, affinity.RecoveryRouteID
+	}
+	ordered := rt.orderAdaptiveCandidates(candidates, r, affinity, initial, now)
+	if r.enabled && r.group.SchedulingMode == "balanced" {
+		ordered = rt.filterPreviouslyFailedRequestRoutes(ordered, affinity)
+		ordered = rt.rotateCachePriorityShare(ordered, r.group, recovery, affinity)
+	} else {
+		ordered = rt.applyCacheHitRatePriority(ordered, r.group, preferred)
+		ordered = rt.orderExplicitRoutePriorities(ordered, recovery)
+		ordered = rt.filterPreviouslyFailedRequestRoutes(ordered, affinity)
+	}
+	for i := range ordered {
+		if ordered[i].Decision != nil {
+			ordered[i].Decision.Rank = i + 1
+		}
+	}
+	return ordered
+}
+
 func (rt *Runtime) orderAdaptiveCandidates(candidates []ScoredRoute, r *adaptiveRequest, affinity *routeAffinityContext, initial bool, now time.Time) []ScoredRoute {
 	hasReserve := false
 	for _, candidate := range candidates {
@@ -194,7 +229,14 @@ func (rt *Runtime) orderCandidateTier(candidates []ScoredRoute, r *adaptiveReque
 		}
 		return candidates
 	}
+	beforeFilter := candidates
 	candidates = r.filter(candidates, affinity)
+	var over []uint
+	for _, c := range beforeFilter {
+		if !validSchedulingRate(c.EffectiveRate) || c.EffectiveRate > r.ceiling+math.Abs(r.ceiling)*1e-12 {
+			over = append(over, c.Route.ID)
+		}
+	}
 	if initial && affinity != nil && affinity.Recovery {
 		allowed := false
 		for _, candidate := range candidates {
@@ -248,13 +290,20 @@ func (rt *Runtime) orderCandidateTier(candidates []ScoredRoute, r *adaptiveReque
 			Samples: estimate.Samples, FirstSamples: estimate.FirstSamples, Window: estimate.Window, EstimatedMS: score, MeanMS: estimate.MeanMS,
 			P90MS: estimate.P90MS, FailurePercent: failure * 100, FailureWindow: estimate.FailureWindow, FailureWaitMS: estimate.FailureWaitMS,
 			Active: active, Limit: limit, Queued: queued}
+		decision.Successes = estimate.Successes
+		decision.OverLimit = over
+		decision.CacheInput = estimate.CacheTotal
+		decision.CacheSamples, decision.CacheWindow = estimate.CacheSamples, estimate.CacheWindow
+		if estimate.CacheTotal > 0 {
+			decision.CacheHit = estimate.CacheRead / estimate.CacheTotal
+		}
 		candidate.Decision = decision
 		candidate.StatisticsKey = key
 		meets := estimate.FirstSamples >= minimum && prediction*load <= targetMS && failure <= 0.1
-		if r.group.SchedulingMode == "balanced" && meets {
-			decision.Reason = "target_cost"
+		if r.group.SchedulingMode == "balanced" {
+			decision.Reason = "cache_ttft_rate"
 		}
-		if estimate.FirstSamples < minimum {
+		if estimate.FirstSamples < minimum && (r.group.SchedulingMode != "balanced" || estimate.CacheTotal == 0) {
 			decision.Reason = "cold_start"
 		}
 		ranked = append(ranked, adaptiveCandidate{candidate: candidate, score: score, meets: meets, full: queued > 0 || (limit > 0 && active >= limit)})
@@ -267,16 +316,29 @@ func (rt *Runtime) orderCandidateTier(candidates []ScoredRoute, r *adaptiveReque
 		}
 		// Unknown speed is not evidence that a source beats a measured,
 		// reliable one. Limited exploration supplies those missing samples.
-		if a.trained != b.trained {
-			return a.trained
-		}
 		if r.group.SchedulingMode == "balanced" {
-			if a.meets != b.meets {
-				return a.meets
+			x, y := a.candidate.Decision, b.candidate.Decision
+			// An outage must not borrow old latency samples to win over a live route.
+			outageX, outageY := x.Samples >= minimum && x.Successes == 0, y.Samples >= minimum && y.Successes == 0
+			if outageX != outageY {
+				return !outageX
 			}
-			if a.meets && a.candidate.EffectiveRate != b.candidate.EffectiveRate {
+			if x.CacheHit != y.CacheHit {
+				return x.CacheHit > y.CacheHit
+			}
+			if (x.FirstSamples > 0) != (y.FirstSamples > 0) {
+				return x.FirstSamples > 0
+			}
+			if x.MeanMS != y.MeanMS {
+				return x.MeanMS < y.MeanMS
+			}
+			if a.candidate.EffectiveRate != b.candidate.EffectiveRate {
 				return a.candidate.EffectiveRate < b.candidate.EffectiveRate
 			}
+			return routePriorityLess(a.candidate.Route.Priority, b.candidate.Route.Priority)
+		}
+		if a.trained != b.trained {
+			return a.trained
 		}
 		if a.score != b.score {
 			return a.score < b.score
@@ -293,7 +355,7 @@ func (rt *Runtime) orderCandidateTier(candidates []ScoredRoute, r *adaptiveReque
 				ranked[i].candidate.Decision.Reason = "recovery"
 				break
 			}
-			if candidate.candidate.Route.ID == affinity.PreferredRouteID && !candidate.full && candidate.meets == ranked[0].meets && candidate.score <= ranked[0].score*1.15 {
+			if r.group.SchedulingMode != "balanced" && candidate.candidate.Route.ID == affinity.PreferredRouteID && !candidate.full && candidate.meets == ranked[0].meets && candidate.score <= ranked[0].score*1.15 {
 				chosen = i
 				preferred = true
 				ranked[i].candidate.Decision.Reason = "affinity"
@@ -309,7 +371,7 @@ func (rt *Runtime) orderCandidateTier(candidates []ScoredRoute, r *adaptiveReque
 	if initial && !preferred && seed%20 == 0 {
 		cold := make([]int, 0, len(ranked))
 		for i, candidate := range ranked {
-			if !candidate.full && candidate.candidate.Decision.FirstSamples < minimum && candidate.candidate.Decision.FailurePercent <= 10 {
+			if !candidate.full && !candidate.candidate.Route.FallbackOnly && candidate.candidate.Decision.FirstSamples < minimum && candidate.candidate.Decision.FailurePercent <= 10 {
 				cold = append(cold, i)
 			}
 		}
@@ -323,6 +385,12 @@ func (rt *Runtime) orderCandidateTier(candidates []ScoredRoute, r *adaptiveReque
 	for i := range ranked {
 		if i != chosen {
 			out = append(out, ranked[i].candidate)
+		}
+	}
+	// Tier-local rank for adaptive diagnostics. Dispatch recomputes it after merging tiers.
+	for i := range out {
+		if out[i].Decision != nil {
+			out[i].Decision.Rank = i + 1
 		}
 	}
 	return out

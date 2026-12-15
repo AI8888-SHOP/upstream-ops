@@ -37,6 +37,21 @@ func seedAdaptive(rt *Runtime, req *adaptiveRequest, candidate ScoredRoute, now 
 	}
 }
 
+func TestAdaptiveRealCacheBeforeSpeedAndPrice(t *testing.T) {
+	rt, _, r, c := adaptiveFixture()
+	now := time.Now()
+	for i, h := range []int{70, 90, 99} {
+		seedAdaptive(rt, r, c[i], now, float64(i+1)*1000, 20, 0)
+		o := &schedulerObservation{stats: rt.schedulingStatistics(), key: r.key(c[i].Route)}
+		o.markUpstreamStarted()
+		o.recordCache(UsageTokens{InputTokens: 100 - h, CacheReadTokens: h}, now)
+		o.recordCache(UsageTokens{CacheReadTokens: 1000}, now)
+	}
+	got := rt.orderAdaptiveCandidates(c, r, &routeAffinityContext{PreferredRouteID: 1}, true, now)
+	if len(got) != 2 || got[0].Route.ID != 2 || got[0].Decision.CacheHit != 0.9 || len(got[0].Decision.OverLimit) != 1 {
+		t.Fatalf("unexpected cache decision %+v", got[0].Decision)
+	}
+}
 func TestAdaptivePriceEnvelopeAndFailover(t *testing.T) {
 	rt, group, req, candidates := adaptiveFixture()
 	now := time.Now()
@@ -70,8 +85,8 @@ func TestAdaptiveModesLoadAndSoftAffinity(t *testing.T) {
 	now := time.Now()
 	seedAdaptive(rt, req, candidates[0], now, 6000, 40, 0)
 	seedAdaptive(rt, req, candidates[1], now, 5000, 40, 0)
-	if got := rt.orderAdaptiveCandidates(candidates, req, nil, false, now); got[0].Route.ID != 1 {
-		t.Fatal("balanced should prefer cheaper source meeting target")
+	if got := rt.orderAdaptiveCandidates(candidates, req, nil, false, now); got[0].Route.ID != 2 {
+		t.Fatal("balanced must prefer measured TTFT before price on equal cache")
 	}
 	group.SchedulingMode = "latency"
 	if got := rt.orderAdaptiveCandidates(candidates, req, nil, false, now); got[0].Route.ID != 2 {
@@ -103,6 +118,28 @@ func TestAdaptiveModesLoadAndSoftAffinity(t *testing.T) {
 	}
 }
 
+func TestAdaptiveExploresUnknownCacheWhenKnownRouteHasSamples(t *testing.T) {
+	rt, _, req, candidates := adaptiveFixture()
+	now := time.Now()
+	seedAdaptive(rt, req, candidates[0], now, 10000, 20, 0)
+	o := &schedulerObservation{stats: rt.schedulingStatistics(), key: req.key(candidates[0].Route)}
+	o.markUpstreamStarted()
+	o.recordCache(UsageTokens{InputTokens: 10, CacheReadTokens: 90}, now)
+	explored := 0
+	for i := 0; i < 1000; i++ {
+		req.requestID = fmt.Sprintf("cache-explore-%d", i)
+		ordered := rt.orderAdaptiveCandidates(candidates, req, nil, true, now)
+		if ordered[0].Route.ID != candidates[0].Route.ID {
+			explored++
+			if ordered[0].Decision.Reason != "exploration" {
+				t.Fatalf("unknown cache route won without exploration marker: %+v", ordered[0].Decision)
+			}
+		}
+	}
+	if explored < 20 || explored > 80 {
+		t.Fatalf("cold cache route chosen %d/1000 times, want about 50", explored)
+	}
+}
 func TestAdaptiveColdStartExplorationAndLegacyMode(t *testing.T) {
 	rt, group, req, candidates := adaptiveFixture()
 	now := time.Now()

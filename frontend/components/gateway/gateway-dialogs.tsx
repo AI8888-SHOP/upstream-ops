@@ -931,7 +931,7 @@ export function GroupFormDialog({
               <SelectTrigger><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="cost">倍率优先（原有策略）</SelectItem>
-                <SelectItem value="balanced">均衡：首字达标后优先低倍率</SelectItem>
+                <SelectItem value="balanced">均衡：倍率限制内优先缓存命中率，再比首字延迟和倍率</SelectItem>
                 <SelectItem value="latency">首字优先：倍率范围内优选速度</SelectItem>
               </SelectContent>
             </Select>

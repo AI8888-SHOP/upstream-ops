@@ -43,6 +43,7 @@ type ChannelAPI interface {
 // Service 网关领域服务组装根。
 // 管理面操作见 Admin；数据面转发见 Runtime；公开方法多为委托以保持调用方兼容。
 type Service struct {
+	unsupported     modelExclusions
 	Groups          *storage.GatewayGroups
 	Keys            *storage.GatewayKeys
 	Routes          *storage.GatewayRoutes

@@ -79,10 +79,16 @@ func claimRequestAttempt(ctx context.Context, max int) error {
 	if state == nil || max <= 0 {
 		return nil
 	}
-	if state.attempts.Add(1) > int32(clampRequestMaxAttempts(max)) {
-		return errRequestAttemptLimit
+	limit := int32(clampRequestMaxAttempts(max))
+	for {
+		used := state.attempts.Load()
+		if used >= limit {
+			return errRequestAttemptLimit
+		}
+		if state.attempts.CompareAndSwap(used, used+1) {
+			return nil
+		}
 	}
-	return nil
 }
 
 // Negative means the operator did not configure a shared launch limit.

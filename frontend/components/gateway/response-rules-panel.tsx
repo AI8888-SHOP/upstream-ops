@@ -301,7 +301,7 @@ export function ResponseRulesPanel({
                 响应正则规则
               </div>
               <p className="text-xs leading-5 text-muted-foreground">
-                按优先级检查响应。命中后拒绝当前 attempt，先按组内重试次数重试当前路由，再切换其它路由。
+                命中规则后结束当前尝试。优先换到其它可用路由，同源重试按分组校验配置执行。所有尝试共用已设置的请求总上限。
               </p>
               <p className="text-xs leading-5 text-muted-foreground">
                 模型替换拦截：选择“上游响应模型”，填写请求模型过滤和异常响应模型正则。仅在向用户输出前丢弃重试；输出后命中只记审计。
