@@ -176,7 +176,7 @@ func (rt *Runtime) HandleForward(c *gin.Context, path string, kind protocolKind)
 		rt.handleForwardCoordinated(coordinatedForwardRequest{
 			c: c, path: path, kind: kind, key: key, group: group, body: body,
 			requestedModel: requestedModel, stream: stream, serviceTier: serviceTier,
-			reasoningEffort: reasoningEffort, thinkingEnabled: thinkingEnabled,
+			reasoningEffort: reasoningEffort, reasoningDisabled: requestInfo.ReasoningDisabled, reasoningExperimentalPersistent: requestInfo.ReasoningExperimentalPersistent, thinkingEnabled: thinkingEnabled,
 			routes: routes, validator: validator, requestID: reqID, affinity: affinity,
 			diagnosticRoutes: diagnosticRoutes,
 			firstToken:       firstTokenTimeout, hedgeActive: hedgeActive,
@@ -232,6 +232,8 @@ func (rt *Runtime) HandleForward(c *gin.Context, path string, kind protocolKind)
 	prepareCache := &upstreamRequestPrepareCache{}
 	targetCache := &upstreamTargetRequestCache{}
 	adaptive := newAdaptiveRequest(group, requestedModel, reasoningEffort, path, reqID, thinkingEnabled, len(body), virtualCacheEligible && !mappedMediaModel)
+	adaptive.effortDisabled = requestInfo.ReasoningDisabled
+	adaptive.effortExperimentalPersistent = requestInfo.ReasoningExperimentalPersistent
 	finishRecoveryProbe := func(routeID uint) {
 		if !affinity.Recovery || affinity.RecoveryRouteID != routeID {
 			return
@@ -272,8 +274,12 @@ func (rt *Runtime) HandleForward(c *gin.Context, path string, kind protocolKind)
 			upstreamModel = requestedModel
 		}
 		// 映射后的上游模型可能是 kimi/glm 等；thinking 开了但无档位时补 high
-		attemptReasoningEffort := ApplyThinkingEnabledEffortFallback(
-			reasoningEffort, thinkingEnabled, upstreamModel, requestedModel,
+		attemptReasoningEffort := ApplyModelReasoningEffort(
+			reasoningEffort, requestInfo.ReasoningDisabled, requestInfo.ReasoningExperimentalPersistent,
+			upstreamModel, requestedModel,
+		)
+		attemptReasoningEffort = ApplyThinkingEnabledEffortFallback(
+			attemptReasoningEffort, thinkingEnabled, upstreamModel, requestedModel,
 		)
 
 		// Remaining candidates guide failover, never relax the attempt deadline.

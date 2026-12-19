@@ -20,25 +20,27 @@ var errSkippedRejectedRoute = errors.New("route skipped after response validatio
 var errSkippedNonRetryableRoute = errors.New("route retry skipped after deterministic upstream failure")
 
 type coordinatedForwardRequest struct {
-	c                     *gin.Context
-	path                  string
-	kind                  protocolKind
-	key                   *storage.GatewayKey
-	group                 *storage.GatewayGroup
-	body                  []byte
-	requestedModel        string
-	stream                bool
-	serviceTier           string
-	reasoningEffort       string
-	thinkingEnabled       bool
-	routes                []storage.GatewayRoute
-	diagnosticRoutes      []storage.GatewayRoute
-	validator             *responseValidator
-	requestID             string
-	firstToken            time.Duration
-	hedgeActive           bool
-	hedgeEligibilityKnown bool
-	virtualCacheEligible  bool
+	c                               *gin.Context
+	path                            string
+	kind                            protocolKind
+	key                             *storage.GatewayKey
+	group                           *storage.GatewayGroup
+	body                            []byte
+	requestedModel                  string
+	stream                          bool
+	serviceTier                     string
+	reasoningEffort                 string
+	reasoningDisabled               bool
+	reasoningExperimentalPersistent bool
+	thinkingEnabled                 bool
+	routes                          []storage.GatewayRoute
+	diagnosticRoutes                []storage.GatewayRoute
+	validator                       *responseValidator
+	requestID                       string
+	firstToken                      time.Duration
+	hedgeActive                     bool
+	hedgeEligibilityKnown           bool
+	virtualCacheEligible            bool
 	// hedgeTriggered is true only when the coordinator actually started an
 	// auxiliary hedge attempt. A hedge-enabled group that completed on its
 	// primary before the delay must not receive a virtual cache credit.
@@ -349,6 +351,8 @@ func (rt *Runtime) handleForwardCoordinated(req coordinatedForwardRequest) {
 	groupsByChannel := rt.loadGroupsByChannel(req.c.Request.Context(), req.routes)
 	candidates := rt.sortRoutesWithAffinity(req.routes, groupsByChannel, req.group.RateSortDirection, time.Now(), nil, &req.affinity, req.requestedModel)
 	adaptive := newAdaptiveRequest(req.group, req.requestedModel, req.reasoningEffort, req.path, req.requestID, req.thinkingEnabled, len(req.body), req.virtualCacheEligible)
+	adaptive.effortDisabled = req.reasoningDisabled
+	adaptive.effortExperimentalPersistent = req.reasoningExperimentalPersistent
 	candidates = rt.orderDispatchCandidates(candidates, adaptive, &req.affinity, true, time.Now())
 	if req.affinity.FileRouteID != 0 {
 		// The staged video exists only on this upstream instance; never hedge or
@@ -752,8 +756,12 @@ func (rt *Runtime) prepareCoordinatedAttempt(req *coordinatedForwardRequest, att
 	if attempt.UpstreamModel == "" {
 		attempt.UpstreamModel = req.requestedModel
 	}
-	reasoningEffort := ApplyThinkingEnabledEffortFallback(
-		req.reasoningEffort, req.thinkingEnabled, attempt.UpstreamModel, req.requestedModel,
+	reasoningEffort := ApplyModelReasoningEffort(
+		req.reasoningEffort, req.reasoningDisabled, req.reasoningExperimentalPersistent,
+		attempt.UpstreamModel, req.requestedModel,
+	)
+	reasoningEffort = ApplyThinkingEnabledEffortFallback(
+		reasoningEffort, req.thinkingEnabled, attempt.UpstreamModel, req.requestedModel,
 	)
 	routeProtocol := rt.normalizeUpstreamProtocol(attempt.Route.UpstreamProtocol)
 	if attempt.Route.NormalizeSourceKind() == storage.GatewayRouteSourceProvider &&

@@ -51,6 +51,8 @@ func (d *schedulingDecision) json() string {
 type adaptiveRequest struct {
 	group                          *storage.GatewayGroup
 	model, effort, path, requestID string
+	effortDisabled                 bool
+	effortExperimentalPersistent   bool
 	thinking                       bool
 	size                           uint8
 	enabled, priced                bool
@@ -83,8 +85,9 @@ func (r *adaptiveRequest) key(route storage.GatewayRoute) schedulerStatsKey {
 			copy(credential[:], decoded)
 		}
 	}
+	effort := ApplyModelReasoningEffort(r.effort, r.effortDisabled, r.effortExperimentalPersistent, model, r.model)
 	return schedulerStatsKey{GroupID: r.group.ID, Source: loadBalanceIdentity(&route), Credential: credential,
-		Model: model, Effort: ApplyThinkingEnabledEffortFallback(r.effort, r.thinking, model, r.model), Endpoint: r.path, Size: r.size}
+		Model: model, Effort: ApplyThinkingEnabledEffortFallback(effort, r.thinking, model, r.model), Endpoint: r.path, Size: r.size}
 }
 
 func schedulerPositive(value, fallback, maximum int) int {

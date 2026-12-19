@@ -112,40 +112,41 @@ type requestBodyInfo struct {
 	ServiceTier     string `json:"service_tier"`
 	ReasoningEffort string `json:"reasoning_effort"`
 	Reasoning       *struct {
-		Effort string `json:"effort"`
+		Effort       string          `json:"effort"`
+		Experimental json.RawMessage `json:"experimental"`
 	} `json:"reasoning"`
 	OutputConfig *struct {
 		Effort string `json:"effort"`
 	} `json:"output_config"`
 	Thinking *requestThinking `json:"thinking"`
 
-	SessionID          string `json:"session_id"`
-	SessionIDCamel     string `json:"sessionId"`
-	ConversationID     string `json:"conversation_id"`
-	ConversationIDCamel string `json:"conversationId"`
-	ThreadID           string `json:"thread_id"`
-	ThreadIDCamel      string `json:"threadId"`
-	PromptCacheKey     string `json:"prompt_cache_key"`
-	PromptCacheKeyCamel string `json:"promptCacheKey"`
-	PreviousResponseID string `json:"previous_response_id"`
+	SessionID               string `json:"session_id"`
+	SessionIDCamel          string `json:"sessionId"`
+	ConversationID          string `json:"conversation_id"`
+	ConversationIDCamel     string `json:"conversationId"`
+	ThreadID                string `json:"thread_id"`
+	ThreadIDCamel           string `json:"threadId"`
+	PromptCacheKey          string `json:"prompt_cache_key"`
+	PromptCacheKeyCamel     string `json:"promptCacheKey"`
+	PreviousResponseID      string `json:"previous_response_id"`
 	PreviousResponseIDCamel string `json:"previousResponseId"`
 
-	ResponseModalities      []string `json:"response_modalities"`
-	ResponseModalitiesCamel []string `json:"responseModalities"`
-	OutputModalities        []string `json:"output_modalities"`
-	OutputModalitiesCamel   []string `json:"outputModalities"`
-	Modalities              []string `json:"modalities"`
-	ResponseMIMEType        string   `json:"response_mime_type"`
-	ResponseMIMETypeCamel   string   `json:"responseMimeType"`
-	OutputMIMEType          string   `json:"output_mime_type"`
-	OutputMIMETypeCamel     string   `json:"outputMimeType"`
+	ResponseModalities      []string        `json:"response_modalities"`
+	ResponseModalitiesCamel []string        `json:"responseModalities"`
+	OutputModalities        []string        `json:"output_modalities"`
+	OutputModalitiesCamel   []string        `json:"outputModalities"`
+	Modalities              []string        `json:"modalities"`
+	ResponseMIMEType        string          `json:"response_mime_type"`
+	ResponseMIMETypeCamel   string          `json:"responseMimeType"`
+	OutputMIMEType          string          `json:"output_mime_type"`
+	OutputMIMETypeCamel     string          `json:"outputMimeType"`
 	ImageGeneration         json.RawMessage `json:"image_generation"`
 	ImageGenerationCamel    json.RawMessage `json:"imageGeneration"`
 	VideoGeneration         json.RawMessage `json:"video_generation"`
 	VideoGenerationCamel    json.RawMessage `json:"videoGeneration"`
-	Task                     string          `json:"task"`
-	Operation                string          `json:"operation"`
-	Tools                    []struct {
+	Task                    string          `json:"task"`
+	Operation               string          `json:"operation"`
+	Tools                   []struct {
 		Type string `json:"type"`
 	} `json:"tools"`
 }
@@ -155,10 +156,14 @@ type requestAnalysis struct {
 	Stream          bool
 	ServiceTier     string
 	ReasoningEffort string
-	ThinkingEnabled bool
-	MediaGeneration bool
-	AffinityID      string
-	Parsed          bool
+	// Raw active-turn signals keep persistent recognition working when a client
+	// model alias is only resolved to GPT-6.3 at route-selection time.
+	ReasoningDisabled               bool
+	ReasoningExperimentalPersistent bool
+	ThinkingEnabled                 bool
+	MediaGeneration                 bool
+	AffinityID                      string
+	Parsed                          bool
 }
 
 func parseRequestBodyInfo(body []byte) (requestBodyInfo, bool) {
@@ -234,16 +239,18 @@ func analyzeRequestBody(body []byte) requestAnalysis {
 	if !ok {
 		return requestAnalysis{}
 	}
-	serviceTier, reasoningEffort := requestMetaFromInfo(info)
+	serviceTier, effort := requestMetaFromInfo(info, body)
 	return requestAnalysis{
-		Model:           strings.TrimSpace(info.Model),
-		Stream:          info.Stream,
-		ServiceTier:     serviceTier,
-		ReasoningEffort: reasoningEffort,
-		ThinkingEnabled: bodyThinkingEnabled(info.Thinking),
-		MediaGeneration: requestInfoGeneratesMedia(info),
-		AffinityID:      requestInfoAffinityID(info),
-		Parsed:          true,
+		Model:                           strings.TrimSpace(info.Model),
+		Stream:                          info.Stream,
+		ServiceTier:                     serviceTier,
+		ReasoningEffort:                 effort.Effort,
+		ReasoningDisabled:               effort.Disabled,
+		ReasoningExperimentalPersistent: effort.ExperimentalPersistent,
+		ThinkingEnabled:                 bodyThinkingEnabled(info.Thinking),
+		MediaGeneration:                 requestInfoGeneratesMedia(info),
+		AffinityID:                      requestInfoAffinityID(info),
+		Parsed:                          true,
 	}
 }
 
@@ -387,36 +394,192 @@ func ExtractMetaFromBody(body []byte) (serviceTier, reasoningEffort string) {
 	if !ok {
 		return "", ""
 	}
-	return requestMetaFromInfo(info)
+	tier, effort := requestMetaFromInfo(info, body)
+	return tier, effort.Effort
 }
 
-func requestMetaFromInfo(info requestBodyInfo) (serviceTier, reasoningEffort string) {
+type requestEffortMeta struct {
+	Effort                 string
+	Disabled               bool
+	ExperimentalPersistent bool
+}
+
+func requestMetaFromInfo(info requestBodyInfo, body []byte) (serviceTier string, reasoningEffort requestEffortMeta) {
 	serviceTier = strings.TrimSpace(info.ServiceTier)
 
-	if info.Reasoning != nil {
-		if e := normalizeOpenAIReasoningEffort(info.Reasoning.Effort); e != "" {
-			return serviceTier, e
-		}
-	}
-	if e := normalizeOpenAIReasoningEffort(info.ReasoningEffort); e != "" {
-		return serviceTier, e
-	}
-	if info.OutputConfig != nil {
-		if e := normalizeClaudeOutputEffort(info.OutputConfig.Effort); e != "" {
-			return serviceTier, e
-		}
-	}
-	if e := deriveReasoningEffortFromModel(info.Model); e != "" {
-		return serviceTier, e
+	if effort := requestInfoEffort(info, body, info.Model); effort.Effort != "" {
+		return serviceTier, effort
+	} else {
+		reasoningEffort = effort
 	}
 	// 初判：thinking 已开且 body.model 属于国产 passback 族 → high
 	// （映射后的上游模型在 attempt 侧再走一遍 ApplyThinkingEnabledEffortFallback）
 	if bodyThinkingEnabled(info.Thinking) {
 		if e := defaultEffortForThinkingEnabled(info.Model); e != "" {
-			return serviceTier, e
+			reasoningEffort.Effort = e
 		}
 	}
-	return serviceTier, ""
+	return serviceTier, reasoningEffort
+}
+
+// gpt63ModelID recognizes the published GPT-6.3 Astra model and its dated
+// snapshots/local-effort spellings. Codex UI aliases ("persistent", "ultra")
+// are resolved client-side and are not wire effort values.
+func gpt63ModelID(model string) bool {
+	canonical := strings.TrimSpace(model)
+	if slash := strings.LastIndexByte(canonical, '/'); slash >= 0 {
+		canonical = strings.TrimSpace(canonical[slash+1:])
+	}
+	canonical = strings.ToLower(strings.ReplaceAll(canonical, "_", "-"))
+	canonical = strings.Join(strings.Fields(canonical), "-")
+	for strings.Contains(canonical, "--") {
+		canonical = strings.ReplaceAll(canonical, "--", "-")
+	}
+	if canonical == "gpt-6.3-astra" {
+		return true
+	}
+	suffix, ok := strings.CutPrefix(canonical, "gpt-6.3-astra-")
+	if !ok {
+		return false
+	}
+	switch suffix {
+	case "none", "minimal", "low", "medium", "high", "xhigh", "max", "openai-compact":
+		return true
+	}
+	if len(suffix) == 10 && suffix[4] == '-' && suffix[7] == '-' {
+		for i := range suffix {
+			if i == 4 || i == 7 {
+				continue
+			}
+			if suffix[i] < '0' || suffix[i] > '9' {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func reasoningExperimentalPersistent(experimental json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(experimental)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return false
+	}
+	var fields struct {
+		Persistent json.RawMessage `json:"persistent"`
+	}
+	if err := json.Unmarshal(trimmed, &fields); err != nil {
+		return false
+	}
+	raw := bytes.TrimSpace(fields.Persistent)
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) || bytes.Equal(raw, []byte("false")) {
+		return false
+	}
+	return raw[0] == '{' || bytes.Equal(raw, []byte("true"))
+}
+
+// activeConfigurationUpdateEffort reads only a top-level input[] array and
+// only when the raw body plausibly contains a configuration_update item. It
+// avoids copying or decoding large conversation arrays on the normal hot path.
+func activeConfigurationUpdateEffort(body []byte) (string, bool) {
+	if len(body) == 0 || !bytes.Contains(body, []byte("configuration")) || !bytes.Contains(body, []byte("update")) || !bytes.Contains(body, []byte("\"input\"")) {
+		return "", false
+	}
+	var envelope struct {
+		Input json.RawMessage `json:"input"`
+	}
+	if err := json.Unmarshal(body, &envelope); err != nil || len(bytes.TrimSpace(envelope.Input)) == 0 {
+		return "", false
+	}
+	var items []struct {
+		Type      string          `json:"type"`
+		Reasoning json.RawMessage `json:"reasoning"`
+	}
+	if err := json.Unmarshal(envelope.Input, &items); err != nil {
+		return "", false
+	}
+	for i := len(items) - 1; i >= 0; i-- {
+		if items[i].Type != "configuration_update" || len(bytes.TrimSpace(items[i].Reasoning)) == 0 {
+			continue
+		}
+		var update struct {
+			Effort string `json:"effort"`
+		}
+		// A malformed update field must not hide an earlier recognized update.
+		if err := json.Unmarshal(items[i].Reasoning, &update); err != nil {
+			continue
+		}
+		raw := strings.TrimSpace(update.Effort)
+		if raw == "" {
+			continue
+		}
+		if strings.EqualFold(raw, "disabled") || normalizeOpenAIReasoningEffort(raw) != "" {
+			return raw, true
+		}
+		// Ignore unknown effort values while preserving recognized history.
+	}
+	return "", false
+}
+
+func requestInfoEffort(info requestBodyInfo, body []byte, model string) requestEffortMeta {
+	raw, hasUpdate := activeConfigurationUpdateEffort(body)
+	experimental := false
+	if !hasUpdate {
+		if info.Reasoning != nil {
+			experimental = reasoningExperimentalPersistent(info.Reasoning.Experimental)
+			raw = strings.TrimSpace(info.Reasoning.Effort)
+		}
+		if raw == "" {
+			raw = strings.TrimSpace(info.ReasoningEffort)
+		}
+	}
+	meta := requestEffortMeta{ExperimentalPersistent: experimental && !hasUpdate}
+	if strings.EqualFold(raw, "disabled") {
+		meta.Disabled = true
+		if gpt63ModelID(model) {
+			meta.Effort = "persistent"
+		}
+		return meta
+	}
+	if meta.ExperimentalPersistent && gpt63ModelID(model) {
+		meta.Effort = "persistent"
+		return meta
+	}
+	if raw != "" {
+		if e := normalizeOpenAIReasoningEffort(raw); e != "" {
+			meta.Effort = e
+			return meta
+		}
+		// Explicit none/minimal or unknown values intentionally fall through
+		// to existing output_config/model-suffix rules.
+	}
+	if info.OutputConfig != nil {
+		if e := normalizeClaudeOutputEffort(info.OutputConfig.Effort); e != "" {
+			meta.Effort = e
+			return meta
+		}
+	}
+	if e := deriveReasoningEffortFromModel(info.Model); e != "" {
+		meta.Effort = e
+	}
+	return meta
+}
+
+// ApplyModelReasoningEffort keeps a wire disabled/experimental Persistent
+// signal when a route alias resolves the requested model to GPT-6.3. It never
+// rewrites the upstream payload; only internal metadata is transformed.
+func ApplyModelReasoningEffort(effort string, disabled, experimentalPersistent bool, modelCandidates ...string) string {
+	isGPT63 := false
+	for _, model := range modelCandidates {
+		if gpt63ModelID(model) {
+			isGPT63 = true
+			break
+		}
+	}
+	if isGPT63 && (disabled || experimentalPersistent) {
+		return "persistent"
+	}
+	return effort
 }
 
 // bodyHasThinkingEnabled 检测入站 body 是否开启 thinking（Anthropic / 国产兼容）。
