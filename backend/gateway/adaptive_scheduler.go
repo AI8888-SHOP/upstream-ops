@@ -171,12 +171,30 @@ func (rt *Runtime) orderDispatchCandidates(candidates []ScoredRoute, r *adaptive
 		ordered = rt.orderExplicitRoutePriorities(ordered, recovery)
 		ordered = rt.filterPreviouslyFailedRequestRoutes(ordered, affinity)
 	}
+	// File-backed video_read must stay on the route that accepted the upload.
+	if filePin := fileRoutePin(affinity); filePin != 0 {
+		for i := range ordered {
+			if ordered[i].Route.ID == filePin {
+				pin := ordered[i]
+				ordered = append(ordered[:i], ordered[i+1:]...)
+				ordered = append([]ScoredRoute{pin}, ordered...)
+				break
+			}
+		}
+	}
 	for i := range ordered {
 		if ordered[i].Decision != nil {
 			ordered[i].Decision.Rank = i + 1
 		}
 	}
 	return ordered
+}
+
+func fileRoutePin(affinity *routeAffinityContext) uint {
+	if affinity == nil {
+		return 0
+	}
+	return affinity.FileRouteID
 }
 
 func (rt *Runtime) orderAdaptiveCandidates(candidates []ScoredRoute, r *adaptiveRequest, affinity *routeAffinityContext, initial bool, now time.Time) []ScoredRoute {

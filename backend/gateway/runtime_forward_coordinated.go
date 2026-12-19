@@ -350,6 +350,17 @@ func (rt *Runtime) handleForwardCoordinated(req coordinatedForwardRequest) {
 	candidates := rt.sortRoutesWithAffinity(req.routes, groupsByChannel, req.group.RateSortDirection, time.Now(), nil, &req.affinity, req.requestedModel)
 	adaptive := newAdaptiveRequest(req.group, req.requestedModel, req.reasoningEffort, req.path, req.requestID, req.thinkingEnabled, len(req.body), req.virtualCacheEligible)
 	candidates = rt.orderDispatchCandidates(candidates, adaptive, &req.affinity, true, time.Now())
+	if req.affinity.FileRouteID != 0 {
+		// The staged video exists only on this upstream instance; never hedge or
+		// fail over to a route that would report Video file not found.
+		req.hedgeActive = false
+		if req.validator != nil {
+			req.validator = nil
+		}
+		if len(candidates) > 0 {
+			candidates = candidates[:1]
+		}
+	}
 	if req.affinity.Recovery && req.hedgeActive {
 		// A cooled route must complete its single recovery probe before any
 		// concurrent hedge is launched; fallback resumes after that probe fails.

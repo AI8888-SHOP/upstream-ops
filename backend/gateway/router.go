@@ -17,6 +17,8 @@ func endpointsPayload() gin.H {
 			"POST /v1/chat/completions",
 			"POST /chat/completions",
 			"POST /v1/completions",
+			"POST /v1/files",
+			"DELETE /v1/files/:file_id",
 			// OpenAI Responses
 			"POST /v1/responses",
 			"POST /v1/responses/*",
@@ -94,6 +96,14 @@ func registerAllGatewayRoutes(r *gin.Engine, s *Service) {
 		})
 		v1.POST("/completions", func(c *gin.Context) {
 			s.HandleForward(c, "/v1/completions", protocol.KindOpenAIChat)
+		})
+
+		// OpenAI Files (temporary video staging for server-side video_read)
+		v1.POST("/files", func(c *gin.Context) {
+			s.HandleForward(c, "/v1/files", protocol.KindOpenAIChat)
+		})
+		v1.DELETE("/files/:file_id", func(c *gin.Context) {
+			s.HandleForward(c, "/v1/files/"+c.Param("file_id"), protocol.KindOpenAIChat)
 		})
 
 		// OpenAI Responses
@@ -191,6 +201,12 @@ func registerAllGatewayRoutes(r *gin.Engine, s *Service) {
 	// ---------- 无 /v1 前缀别名 ----------
 	r.POST("/chat/completions", func(c *gin.Context) {
 		s.HandleForward(c, "/v1/chat/completions", protocol.KindOpenAIChat)
+	})
+	r.POST("/files", func(c *gin.Context) {
+		s.HandleForward(c, "/v1/files", protocol.KindOpenAIChat)
+	})
+	r.DELETE("/files/:file_id", func(c *gin.Context) {
+		s.HandleForward(c, "/v1/files/"+c.Param("file_id"), protocol.KindOpenAIChat)
 	})
 	r.POST("/embeddings", func(c *gin.Context) {
 		s.HandleForward(c, "/v1/embeddings", protocol.KindOpenAIChat)

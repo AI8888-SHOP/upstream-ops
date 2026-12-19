@@ -22,6 +22,8 @@ const (
 
 	requestRouteFailureTTL     = 5 * time.Minute
 	maxRequestRouteFailureKeys = 4096
+	fileRouteBindingTTL        = 20 * time.Minute
+	maxFileRouteBindings       = 4096
 )
 
 type routeAffinityKey struct {
@@ -39,6 +41,20 @@ type routeAffinityEntry struct {
 	RecoveryBlockedUntil time.Time
 }
 
+// fileRouteBinding pins temporary sub2api file IDs to the exact route that
+// accepted them. The upstream stores the file in that process's memory, so a
+// later Responses or DELETE request must not be rotated to another source.
+type fileRouteBindingKey struct {
+	GroupID      uint
+	GatewayKeyID uint
+	FileID       string
+}
+
+type fileRouteBindingEntry struct {
+	RouteID   uint
+	ExpiresAt time.Time
+}
+
 // routeAffinityContext is request-local. The service map stores only hashed
 // identifiers and the last route; request bodies are never retained.
 type routeAffinityContext struct {
@@ -50,6 +66,9 @@ type routeAffinityContext struct {
 	Recovery              bool
 	PreservePreferred     bool
 	RecoveryCooldownUntil time.Time
+	// FileRouteID pins the upstream process-local file store for server
+	// video_read. Unlike ordinary affinity, it cannot be rotated by cache share.
+	FileRouteID uint
 }
 
 func (a routeAffinityContext) enabled() bool {
@@ -67,6 +86,16 @@ func (rt *Runtime) routeAffinityForAnalyzedRequest(c *gin.Context, keyID, groupI
 	ctx := routeAffinityContext{
 		RetryKeys: requestRouteFailureKeys(c, body, keyID, groupID, protocolName, model),
 	}
+	// A server-side video_read reference can only be resolved by the sub2api
+	// instance that staged the file. Prefer that exact route over ordinary
+	// session/cache affinity, then remove the binding after DELETE or TTL.
+	if fileID := responseFileReference(body); fileID != "" {
+		if routeID := rt.lookupFileRouteBinding(groupID, keyID, fileID, time.Now()); routeID != 0 {
+			ctx.PreferredRouteID = routeID
+			ctx.FileRouteID = routeID
+			ctx.LookupKey = routeAffinityKey{GatewayKeyID: keyID, GroupID: groupID, Protocol: "file:" + fileID}
+		}
+	}
 	fingerprints := requestRouteAffinityFingerprintsWithID(c, body, model, affinityID)
 	if len(fingerprints) == 0 {
 		return ctx
@@ -82,7 +111,9 @@ func (rt *Runtime) routeAffinityForAnalyzedRequest(c *gin.Context, keyID, groupI
 		})
 	}
 	ctx.Keys = keys
-	ctx.PreferredRouteID, ctx.LookupKey = rt.lookupRouteAffinity(keys, time.Now())
+	if ctx.FileRouteID == 0 {
+		ctx.PreferredRouteID, ctx.LookupKey = rt.lookupRouteAffinity(keys, time.Now())
+	}
 	return ctx
 }
 
@@ -470,6 +501,53 @@ func (s *Service) claimRouteAffinityProbe(key routeAffinityKey, routeID uint, no
 	entry.ProbeUntil = now.Add(routeAffinityProbeHold)
 	s.routeAffinities[key] = entry
 	return true
+}
+
+func (s *Service) rememberFileRouteBinding(groupID, keyID, routeID uint, fileID string, now time.Time) {
+	fileID = strings.TrimSpace(fileID)
+	if s == nil || groupID == 0 || keyID == 0 || routeID == 0 || fileID == "" || len(fileID) > 256 {
+		return
+	}
+	s.routeAffinityMu.Lock()
+	defer s.routeAffinityMu.Unlock()
+	if s.fileRouteBindings == nil {
+		s.fileRouteBindings = make(map[fileRouteBindingKey]fileRouteBindingEntry)
+	}
+	for key, entry := range s.fileRouteBindings {
+		if !entry.ExpiresAt.After(now) {
+			delete(s.fileRouteBindings, key)
+		}
+	}
+	if len(s.fileRouteBindings) >= maxFileRouteBindings {
+		return
+	}
+	s.fileRouteBindings[fileRouteBindingKey{GroupID: groupID, GatewayKeyID: keyID, FileID: fileID}] = fileRouteBindingEntry{RouteID: routeID, ExpiresAt: now.Add(fileRouteBindingTTL)}
+}
+
+func (s *Service) lookupFileRouteBinding(groupID, keyID uint, fileID string, now time.Time) uint {
+	fileID = strings.TrimSpace(fileID)
+	if s == nil || groupID == 0 || keyID == 0 || fileID == "" {
+		return 0
+	}
+	k := fileRouteBindingKey{GroupID: groupID, GatewayKeyID: keyID, FileID: fileID}
+	s.routeAffinityMu.Lock()
+	defer s.routeAffinityMu.Unlock()
+	entry, ok := s.fileRouteBindings[k]
+	if !ok || !entry.ExpiresAt.After(now) {
+		delete(s.fileRouteBindings, k)
+		return 0
+	}
+	return entry.RouteID
+}
+
+func (s *Service) forgetFileRouteBinding(groupID, keyID uint, fileID string) {
+	fileID = strings.TrimSpace(fileID)
+	if s == nil || groupID == 0 || keyID == 0 || fileID == "" {
+		return
+	}
+	s.routeAffinityMu.Lock()
+	defer s.routeAffinityMu.Unlock()
+	delete(s.fileRouteBindings, fileRouteBindingKey{GroupID: groupID, GatewayKeyID: keyID, FileID: fileID})
 }
 
 func (s *Service) cleanupRouteAffinitiesLocked(now time.Time) {

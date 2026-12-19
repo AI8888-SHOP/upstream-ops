@@ -97,6 +97,7 @@ func isPassthroughPath(p string) bool {
 		p = "/" + p
 	}
 	pass := []string{
+		"/v1/files", "/files",
 		"/v1/embeddings", "/embeddings",
 		"/v1/images/", "/images/",
 		"/v1/videos/", "/videos/",

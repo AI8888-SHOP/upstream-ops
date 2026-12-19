@@ -542,6 +542,15 @@ func (rt *Runtime) sortRoutesWithAffinity(
 		model = models[0]
 	}
 	normal := SortRoutesForModel(routes, groupsByChannel, direction, now, exclude, model)
+	if affinity != nil && affinity.FileRouteID != 0 {
+		for i := range normal {
+			if normal[i].Route.ID == affinity.FileRouteID {
+				return []ScoredRoute{normal[i]}
+			}
+		}
+		// A process-local temporary file cannot be read on another upstream.
+		return nil
+	}
 	if rt == nil || affinity == nil || affinity.PreferredRouteID == 0 || affinity.LookupKey.Fingerprint == "" {
 		return normal
 	}

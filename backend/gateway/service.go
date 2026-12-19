@@ -106,6 +106,7 @@ type Service struct {
 	routeAffinityMu          sync.Mutex
 	routeAffinities          map[routeAffinityKey]routeAffinityEntry
 	routeAffinityLastCleanup time.Time
+	fileRouteBindings        map[fileRouteBindingKey]fileRouteBindingEntry
 
 	// requestRouteFailures keeps transient, hashed request/session fingerprints
 	// mapped to failed sources so client retries can prefer a different route.
@@ -177,6 +178,7 @@ func NewService(
 		channelGroupsFetches:   map[uint]*channelGroupsFetchCall{},
 		routeAffinities:        map[routeAffinityKey]routeAffinityEntry{},
 		requestRouteFailures:   map[routeAffinityKey]map[uint]time.Time{},
+		fileRouteBindings:      map[fileRouteBindingKey]fileRouteBindingEntry{},
 		cacheHealthPending:     map[cacheHealthSourceKey]time.Time{},
 		upstreamConcurrency:    newUpstreamConcurrencyRegistry(),
 		httpTransports:         map[gatewayHTTPTransportKey]*http.Transport{},

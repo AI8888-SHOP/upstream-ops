@@ -31,6 +31,12 @@ func (rt *Runtime) HandleForward(c *gin.Context, path string, kind protocolKind)
 		rt.handleVideoTaskLookup(c, path, key, group)
 		return
 	}
+	// sub2api /v1/files keeps an upload in process memory. Never retry it on a
+	// different route and never run response-validation/hedging around it.
+	if isTemporaryFilesEndpoint(path) {
+		rt.handleFilesEndpoint(c, path, kind, key, group)
+		return
+	}
 	if path == "/v1/media" || path == "/media" {
 		rt.handleVideoMediaUpload(c, key, group)
 		return
@@ -159,7 +165,7 @@ func (rt *Runtime) HandleForward(c *gin.Context, path string, kind protocolKind)
 		useCoordinator = validator != nil && validator.Enabled()
 	}
 	finishPreconnect := beginStreamPreconnect(c, group, kind, path, stream,
-		requestInfo.Parsed && !requestInfo.MediaGeneration && !mappedMediaModel, body)
+		requestInfo.Parsed && !requestInfo.MediaGeneration && !mappedMediaModel && affinity.FileRouteID == 0, body)
 	defer finishPreconnect()
 	if useCoordinator {
 		ftTimeoutSec := rt.clampFirstTokenTimeoutSec(group.FirstTokenTimeoutSec)
@@ -196,6 +202,12 @@ func (rt *Runtime) HandleForward(c *gin.Context, path string, kind protocolKind)
 		sameRouteRetries = 0
 	}
 	if failoverMax < 0 {
+		failoverMax = 0
+	}
+	if affinity.FileRouteID != 0 {
+		// A temporary video file exists only in the selected upstream process.
+		// Keep this request on that route and never rotate to another source.
+		failoverEnabled = false
 		failoverMax = 0
 	}
 	if cooldownSec < 0 {
