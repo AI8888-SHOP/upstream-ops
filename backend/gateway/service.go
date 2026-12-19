@@ -107,6 +107,7 @@ type Service struct {
 	routeAffinities          map[routeAffinityKey]routeAffinityEntry
 	routeAffinityLastCleanup time.Time
 	fileRouteBindings        map[fileRouteBindingKey]fileRouteBindingEntry
+	fileCapabilities         filesCapabilityCache
 
 	// requestRouteFailures keeps transient, hashed request/session fingerprints
 	// mapped to failed sources so client retries can prefer a different route.
@@ -234,6 +235,7 @@ func (s *Service) UpdateProxyConfig(cfg config.ProxyConfig) {
 	s.mu.Unlock()
 	if changed {
 		s.invalidateHTTPTransports()
+		s.invalidateFilesCapabilities()
 	}
 }
 
@@ -253,6 +255,14 @@ func (s *Service) CloseIdleConnections() {
 		return
 	}
 	s.invalidateHTTPTransports()
+	s.invalidateFilesCapabilities()
+}
+
+func (s *Service) invalidateFilesCapabilities() {
+	if s == nil {
+		return
+	}
+	s.fileCapabilities.clear()
 }
 
 func (s *Service) UpdateUpstreamConfig(cfg config.UpstreamConfig) {

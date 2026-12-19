@@ -82,19 +82,27 @@ func (rt *Runtime) handleFilesEndpoint(c *gin.Context, path string, kind protoco
 	if path != "/v1/files" {
 		pinnedRouteID = rt.lookupFileRouteBinding(group.ID, key.ID, fileID, now)
 	}
+	all := rt.sortRoutesWithAffinity(filtered, groupsByChannel, group.RateSortDirection, now, nil, nil, "")
 	if pinnedRouteID != 0 {
-		all := SortRoutesForModel(filtered, groupsByChannel, group.RateSortDirection, now, nil, "")
 		for i := range all {
 			if all[i].Route.ID == pinnedRouteID {
 				candidates = append(candidates, all[i])
 				break
 			}
 		}
+		if len(candidates) > 0 {
+			if entry, ok := rt.filesCapability(&candidates[0].Route, now); ok && !entry.Supported {
+				candidates = nil
+			}
+		}
+	} else if path == "/v1/files" {
+		// Probe unknown routes concurrently, then preserve normal cache/TTFT/rate order among confirmed-compatible routes.
+		candidates = rt.filesCapabilityCandidates(c.Request.Context(), group, all, now)
 	} else {
-		candidates = rt.sortRoutesWithAffinity(filtered, groupsByChannel, group.RateSortDirection, now, nil, nil, "")
+		candidates = all
 	}
 	if len(candidates) == 0 {
-		rt.writeGatewayError(c, kind, http.StatusServiceUnavailable, "api_error", "bound file route is unavailable")
+		rt.writeGatewayError(c, kind, http.StatusServiceUnavailable, "api_error", "no upstream route supports temporary files")
 		return
 	}
 	selected := &candidates[0]

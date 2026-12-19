@@ -69,6 +69,7 @@ func registerGatewayAdmin(g *gin.RouterGroup, d *Deps) {
 		gp.PUT("/groups/:id/routes", func(c *gin.Context) { saveGatewayGroupRoutes(c, d) })
 		gp.GET("/groups/:id/routes/:route_id/models/preview", func(c *gin.Context) { previewGatewayRouteModels(c, d) })
 		gp.POST("/groups/:id/routes/ensure-keys", func(c *gin.Context) { ensureGatewayGroupRouteKeys(c, d) })
+		gp.POST("/groups/:id/files-capabilities/probe", func(c *gin.Context) { probeGatewayGroupFilesCapabilities(c, d) })
 
 		// 一键优化：先出方案，人工确认后再应用
 		gp.GET("/optimizer/plan", func(c *gin.Context) { gatewayOptimizerPlan(c, d) })
@@ -1571,4 +1572,37 @@ func queryInt(c *gin.Context, name string, def int) int {
 		return def
 	}
 	return n
+}
+
+func probeGatewayGroupFilesCapabilities(c *gin.Context, d *Deps) {
+	id, err := parseUintParam(c, "id")
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid id"})
+		return
+	}
+	var in struct {
+		Force bool `json:"force"`
+	}
+	if c.Request.ContentLength != 0 {
+		if err := c.ShouldBindJSON(&in); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+	}
+	if d.Gateway == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "gateway not configured"})
+		return
+	}
+	items, err := d.Gateway.ProbeGroupFilesCapabilities(c.Request.Context(), id, in.Force)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	okCount := 0
+	for _, item := range items {
+		if item.Supported {
+			okCount++
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items, "ok_count": okCount, "total": len(items)})
 }

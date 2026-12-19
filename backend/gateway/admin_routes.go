@@ -222,6 +222,7 @@ func (a *AdminService) SaveRoutes(groupID uint, inputs []RouteInput) ([]storage.
 		return nil, err
 	}
 	a.invalidateModelsCache(groupID)
+	a.invalidateFilesCapabilities()
 	return a.ListRoutes(groupID)
 }
 

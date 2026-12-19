@@ -244,6 +244,11 @@ func TestFileUploadAndDeleteUseBoundRouteAndNoRetry(t *testing.T) {
 	if err := f.svc.Routes.SaveForGroup(f.group.ID, []storage.GatewayRoute{routes[1], routes[0]}); err != nil {
 		t.Fatal(err)
 	}
+	now := time.Now()
+	for i := range routes {
+		n := routes[i]
+		f.svc.runtime().recordFilesCapability(&n, nil, n.ID == routes[1].ID, 200, "fixture", now)
+	}
 	body := "--b\r\nContent-Disposition: form-data; name=\"purpose\"\r\n\r\nuser_data\r\n--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"v.mp4\"\r\nContent-Type: video/mp4\r\n\r\nabc\r\n--b--\r\n"
 	req := httptest.NewRequest(http.MethodPost, "/v1/files", strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer video-client")

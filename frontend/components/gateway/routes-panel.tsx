@@ -220,6 +220,9 @@ type RoutesPanelProps = {
   onEnsureKeys: () => void
   onClearRoutePause: (routeID?: number) => void
   onProbeModelCooldown: (routeID: number, model: string) => void
+  filesCapability?: Record<number, import("@/lib/api-types").GatewayFilesCapabilityResult>
+  filesCapabilityBusy?: boolean
+  onProbeFilesCapabilities?: (force?: boolean) => void
   onClearCacheHealth: (sourceKind: GatewayRouteSourceKind, sourceID: number, gatewayGroupID?: number, routeID?: number) => void
   onShowPauseError: (route: Partial<GatewayRoute>) => void
 }
@@ -248,6 +251,9 @@ export function RoutesPanel({
   onEnsureKeys,
   onClearRoutePause,
   onProbeModelCooldown,
+  filesCapability,
+  filesCapabilityBusy,
+  onProbeFilesCapabilities,
   onClearCacheHealth,
   onShowPauseError,
 }: RoutesPanelProps) {
@@ -301,6 +307,16 @@ export function RoutesPanel({
         disabled={busy}
       >
         保存路由
+      </Button>
+      <Button
+        size="sm"
+        variant="outline"
+        className="h-9"
+        onClick={() => onProbeFilesCapabilities?.()}
+        disabled={busy || filesCapabilityBusy}
+        title="用无效 MP4 探测每条启用路由的 /v1/files 支持情况（不调用模型、不保存文件）"
+      >
+        {filesCapabilityBusy ? "探测中…" : "探测临时文件能力"}
       </Button>
       <Button
         size="sm"
@@ -811,6 +827,19 @@ export function RoutesPanel({
                       ) : null}
                     </div>
                   ) : null}
+                  {r.id ? (() => {
+                    const cap = filesCapability?.[r.id]
+                    if (!cap) return <div className="mt-1 text-[10px] text-muted-foreground">临时文件：未探测</div>
+                    return (
+                      <Badge
+                        variant={cap.supported ? "secondary" : "outline"}
+                        className="mt-1 px-1.5 text-[10px]"
+                        title={`${cap.label} · HTTP ${cap.status_code}${cap.reason ? ` · ${cap.reason}` : ""}${cap.from_cache ? " · 缓存" : ""}`}
+                      >
+                        临时文件：{cap.supported ? "支持" : "不支持"}
+                      </Badge>
+                    )
+                  })() : null}
                   <RouteCandyCheckStatus
                     routeID={r.id}
                     enabled={candyCheckEnabled}

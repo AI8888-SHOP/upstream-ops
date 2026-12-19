@@ -985,6 +985,27 @@ export interface GatewayModelListItem {
   sources?: GatewayModelSource[]
 }
 
+export interface GatewayFilesCapabilityResult {
+  route_id: number
+  channel_id?: number
+  provider_id?: number
+  source_group_id?: number | null
+  source_group_name?: string
+  label: string
+  enabled: boolean
+  supported: boolean
+  from_cache: boolean
+  status_code: number
+  checked_at: string
+  reason?: string
+}
+
+export interface GatewayFilesCapabilityResponse {
+  items: GatewayFilesCapabilityResult[]
+  ok_count: number
+  total: number
+}
+
 export interface GatewayModelTestResult {
   route_id: number
   channel_id: number

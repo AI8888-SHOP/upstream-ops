@@ -31,6 +31,7 @@ import type {
   GatewayModelSyncResult,
   GatewayModelTestResponse,
   GatewayModelTestResult,
+  GatewayFilesCapabilityResult,
   GatewayProviderOption,
   GatewayRoute,
   GatewayRouteSourceKind,
@@ -184,6 +185,8 @@ export function GatewayPage() {
     Record<string, GatewayModelTestResult[]>
   >({})
   const [modelTestOpen, setModelTestOpen] = useState(false)
+  const [filesCapability, setFilesCapability] = useState<Record<number, GatewayFilesCapabilityResult>>({})
+  const [filesCapabilityBusy, setFilesCapabilityBusy] = useState(false)
   const [modelSyncOpen, setModelSyncOpen] = useState(false)
   const [modelSyncResult, setModelSyncResult] = useState<GatewayModelSyncResult | null>(
     null,
@@ -885,6 +888,7 @@ export function GatewayPage() {
       selectedGroup,
       fallbackKeySecrets ? { fallbackKeySecrets } : undefined,
     )
+    setFilesCapability({})
     // 仅在切换组时重载密钥/路由；使用记录独立，不受网关组影响
   }, [selectedGroup?.id, reloadGroupDetail])
 
@@ -1570,6 +1574,25 @@ export function GatewayPage() {
     }
   }
 
+  async function probeFilesCapabilities(force = false) {
+    if (!selectedGroup || filesCapabilityBusy) return
+    setFilesCapabilityBusy(true)
+    try {
+      const res = await apiFetch<{ items: GatewayFilesCapabilityResult[]; ok_count: number; total: number }>(
+        `/gateway/groups/${selectedGroup.id}/files-capabilities/probe`,
+        { method: "POST", body: JSON.stringify({ force }) },
+      )
+      const next: Record<number, GatewayFilesCapabilityResult> = {}
+      for (const item of res.items ?? []) next[item.route_id] = item
+      setFilesCapability(next)
+      toast.success(`临时文件能力：支持 ${res.ok_count ?? 0} / ${res.total ?? 0}`)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "临时文件能力探测失败")
+    } finally {
+      setFilesCapabilityBusy(false)
+    }
+  }
+
   async function ensureKeys() {
     if (!selectedGroup) return
     setBusy(true)
@@ -2235,6 +2258,9 @@ export function GatewayPage() {
                         onProbeModelCooldown={(routeID, model) =>
                           void probeModelCooldown(routeID, model)
                         }
+                        filesCapability={filesCapability}
+                        filesCapabilityBusy={filesCapabilityBusy}
+                        onProbeFilesCapabilities={(force) => void probeFilesCapabilities(force)}
                         onClearCacheHealth={(kind, id, groupID, routeID) =>
 						  void clearCacheHealth(kind, id, groupID, routeID)
                         }

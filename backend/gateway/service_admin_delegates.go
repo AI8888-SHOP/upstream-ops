@@ -3,7 +3,6 @@ package gateway
 
 import (
 	"context"
-
 	"github.com/bejix/upstream-ops/backend/storage"
 )
 
@@ -179,4 +178,9 @@ func (s *Service) probeRouteModel(parent context.Context, group *storage.Gateway
 
 func (s *Service) invalidateModelsCache(groupID uint) {
 	s.admin().invalidateModelsCache(groupID)
+}
+
+// ProbeGroupFilesCapabilities probes temporary-file API support for a group.
+func (s *Service) ProbeGroupFilesCapabilities(ctx context.Context, groupID uint, force bool) ([]FilesCapabilityResult, error) {
+	return s.admin().ProbeGroupFilesCapabilities(ctx, groupID, force)
 }
