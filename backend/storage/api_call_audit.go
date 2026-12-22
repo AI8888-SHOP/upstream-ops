@@ -64,6 +64,7 @@ const (
 	GatewayAPICallPurposeChannelAPI       = "channel_api"
 	GatewayAPICallPurposeSyncAPI          = "sync_api"
 	GatewayAPICallPurposeFilesProbe       = "files_probe"
+	GatewayAPICallPurposePersistentProbe  = "persistent_probe"
 
 	GatewayAPICallStatusPending    = "pending"
 	GatewayAPICallStatusSuccess    = "success"
@@ -472,7 +473,7 @@ func ensureGatewayAPICallIndexes(db *gorm.DB) error {
 
 func validateGatewayAPICallPurpose(purpose string) error {
 	switch purpose {
-	case GatewayAPICallPurposeGateway, GatewayAPICallPurposeCandyCheck, GatewayAPICallPurposeModelProbe, GatewayAPICallPurposeAdminModelTest, GatewayAPICallPurposeOptimizerExplain, GatewayAPICallPurposeChannelAPI, GatewayAPICallPurposeSyncAPI, GatewayAPICallPurposeFilesProbe:
+	case GatewayAPICallPurposeGateway, GatewayAPICallPurposeCandyCheck, GatewayAPICallPurposeModelProbe, GatewayAPICallPurposeAdminModelTest, GatewayAPICallPurposeOptimizerExplain, GatewayAPICallPurposeChannelAPI, GatewayAPICallPurposeSyncAPI, GatewayAPICallPurposeFilesProbe, GatewayAPICallPurposePersistentProbe:
 		return nil
 	default:
 		return fmt.Errorf("invalid api call purpose %q", purpose)

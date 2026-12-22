@@ -123,6 +123,7 @@ type Service struct {
 	// leases still protect multiple processes/instances.
 	modelProbeMu        sync.Mutex
 	candyCheckMu        sync.Mutex
+	persistentProbeMu   sync.Mutex
 	candyCheckSlotsOnce sync.Once
 	candyCheckSlots     chan struct{}
 

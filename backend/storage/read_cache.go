@@ -313,6 +313,12 @@ func cloneGatewayRoutes(items []GatewayRoute) []GatewayRoute {
 }
 
 func cloneGatewayRoute(item GatewayRoute) GatewayRoute {
+	if item.PersistentCapability != nil {
+		state := *item.PersistentCapability
+		state.CheckedAt = clonePointer(state.CheckedAt)
+		state.NextProbeAt = clonePointer(state.NextProbeAt)
+		item.PersistentCapability = &state
+	}
 	if item.CandyCheck != nil {
 		state := *item.CandyCheck
 		state.BackoffUntil = clonePointer(state.BackoffUntil)

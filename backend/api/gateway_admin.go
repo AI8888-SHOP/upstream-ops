@@ -70,6 +70,8 @@ func registerGatewayAdmin(g *gin.RouterGroup, d *Deps) {
 		gp.GET("/groups/:id/routes/:route_id/models/preview", func(c *gin.Context) { previewGatewayRouteModels(c, d) })
 		gp.POST("/groups/:id/routes/ensure-keys", func(c *gin.Context) { ensureGatewayGroupRouteKeys(c, d) })
 		gp.POST("/groups/:id/files-capabilities/probe", func(c *gin.Context) { probeGatewayGroupFilesCapabilities(c, d) })
+		gp.POST("/groups/:id/persistent-capabilities/probe", func(c *gin.Context) { probeGatewayGroupPersistentCapabilities(c, d) })
+		gp.POST("/routes/:id/probe-persistent", func(c *gin.Context) { probeGatewayRoutePersistentCapability(c, d) })
 
 		// 一键优化：先出方案，人工确认后再应用
 		gp.GET("/optimizer/plan", func(c *gin.Context) { gatewayOptimizerPlan(c, d) })
@@ -1605,4 +1607,66 @@ func probeGatewayGroupFilesCapabilities(c *gin.Context, d *Deps) {
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"items": items, "ok_count": okCount, "total": len(items)})
+}
+
+func probeGatewayGroupPersistentCapabilities(c *gin.Context, d *Deps) {
+	id, err := parseUintParam(c, "id")
+	if err != nil || id == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid id"})
+		return
+	}
+	var in struct {
+		Force bool   `json:"force"`
+		Model string `json:"model"`
+	}
+	if c.Request.ContentLength != 0 {
+		if err := c.ShouldBindJSON(&in); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+	}
+	if d.Gateway == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "gateway not configured"})
+		return
+	}
+	items, err := d.Gateway.ProbeGroupPersistentCapabilities(c.Request.Context(), id, in.Force, in.Model)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	okCount := 0
+	for _, item := range items {
+		if item.Supported {
+			okCount++
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items, "ok_count": okCount, "total": len(items)})
+}
+
+func probeGatewayRoutePersistentCapability(c *gin.Context, d *Deps) {
+	id, err := parseUintParam(c, "id")
+	if err != nil || id == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid id"})
+		return
+	}
+	var in struct {
+		Force bool   `json:"force"`
+		Model string `json:"model"`
+	}
+	if c.Request.ContentLength != 0 {
+		if err := c.ShouldBindJSON(&in); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+	}
+	if d.Gateway == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "gateway not configured"})
+		return
+	}
+	result, err := d.Gateway.ProbeRoutePersistentCapability(c.Request.Context(), id, in.Force, in.Model)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"result": result})
 }

@@ -55,6 +55,8 @@ export type GroupFormState = {
   candy_check_model: string
   candy_check_interval_minutes: string
   candy_check_cooldown_minutes: string
+  persistent_probe_enabled: boolean
+  persistent_probe_interval_minutes: string
   candy_check_reasoning_effort: "default" | "low" | "medium" | "high"
   hedge_enabled: boolean
   hedge_delay_seconds: string
@@ -712,6 +714,8 @@ export const emptyGroupForm = (): GroupFormState => ({
   candy_check_model: "",
   candy_check_interval_minutes: "5",
   candy_check_cooldown_minutes: "10",
+  persistent_probe_enabled: false,
+  persistent_probe_interval_minutes: "10",
   candy_check_reasoning_effort: "medium",
   hedge_enabled: false,
   hedge_delay_seconds: "10",

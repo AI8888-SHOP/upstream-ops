@@ -32,6 +32,7 @@ import type {
   GatewayModelTestResponse,
   GatewayModelTestResult,
   GatewayFilesCapabilityResult,
+  GatewayPersistentCapabilityResult,
   GatewayProviderOption,
   GatewayRoute,
   GatewayRouteSourceKind,
@@ -187,6 +188,8 @@ export function GatewayPage() {
   const [modelTestOpen, setModelTestOpen] = useState(false)
   const [filesCapability, setFilesCapability] = useState<Record<number, GatewayFilesCapabilityResult>>({})
   const [filesCapabilityBusy, setFilesCapabilityBusy] = useState(false)
+  const [persistentCapability, setPersistentCapability] = useState<Record<number, GatewayPersistentCapabilityResult>>({})
+  const [persistentCapabilityBusy, setPersistentCapabilityBusy] = useState(false)
   const [modelSyncOpen, setModelSyncOpen] = useState(false)
   const [modelSyncResult, setModelSyncResult] = useState<GatewayModelSyncResult | null>(
     null,
@@ -364,6 +367,11 @@ export function GatewayPage() {
         if (seq != null && seq !== loadSeqRef.current) return
         const items = res.items ?? []
         setRouteDrafts(items.map((r) => ({ ...r })))
+        const pcaps: Record<number, GatewayPersistentCapabilityResult> = {}
+        for (const r of items) {
+          if (r.id && r.persistent_capability) pcaps[r.id] = r.persistent_capability
+        }
+        if (Object.keys(pcaps).length > 0) setPersistentCapability(pcaps)
         for (const r of items) {
           if (r.source_channel_id) void loadSourceGroups(r.source_channel_id)
         }
@@ -641,6 +649,33 @@ export function GatewayPage() {
 
   // Refresh only runtime test state, preserving any unsaved route edits.
   useEffect(() => {
+    if (!selectedGroup || !selectedGroup.persistent_probe_enabled) return
+    const groupID = selectedGroup.id
+    let stopped = false
+    let fetching = false
+    const refresh = async () => {
+      if (fetching || document.hidden) return
+      fetching = true
+      try {
+        const res = await apiFetch<{ items: GatewayRoute[] }>(`/gateway/groups/${groupID}/routes`)
+        if (stopped) return
+        const next: Record<number, GatewayPersistentCapabilityResult> = {}
+        for (const r of res.items ?? []) {
+          if (r.id && r.persistent_capability) next[r.id] = r.persistent_capability
+        }
+        setPersistentCapability(next)
+      } catch {
+        // Preserve the latest badge on polling failures.
+      } finally {
+        fetching = false
+      }
+    }
+    void refresh()
+    const timer = window.setInterval(() => void refresh(), 15000)
+    return () => { stopped = true; window.clearInterval(timer) }
+  }, [selectedGroup?.id, selectedGroup?.persistent_probe_enabled])
+
+  useEffect(() => {
     if (!selectedGroup || (!selectedGroup.candy_check_enabled && !selectedGroup.candy_check_model)) return
     const groupID = selectedGroup.id
     let stopped = false
@@ -889,6 +924,7 @@ export function GatewayPage() {
       fallbackKeySecrets ? { fallbackKeySecrets } : undefined,
     )
     setFilesCapability({})
+    setPersistentCapability({})
     // 仅在切换组时重载密钥/路由；使用记录独立，不受网关组影响
   }, [selectedGroup?.id, reloadGroupDetail])
 
@@ -959,6 +995,8 @@ export function GatewayPage() {
       stream_preconnect_min_delay_ms: String(g.stream_preconnect_min_delay_ms ?? 0),
       stream_preconnect_max_delay_ms: String(g.stream_preconnect_max_delay_ms ?? 0),
       candy_check_enabled: !!g.candy_check_enabled,
+      persistent_probe_enabled: !!g.persistent_probe_enabled,
+      persistent_probe_interval_minutes: String(g.persistent_probe_interval_minutes ?? 10),
       candy_check_model: g.candy_check_model ?? "",
       candy_check_interval_minutes: String(g.candy_check_interval_minutes ?? 5),
       candy_check_cooldown_minutes: String(g.candy_check_cooldown_minutes ?? 10),
@@ -1023,6 +1061,11 @@ export function GatewayPage() {
         toast.error(`${field.name}必须是 1 到 ${field.max} 分钟的整数`)
         return
       }
+    }
+    const persistentProbeInterval = Number(groupForm.persistent_probe_interval_minutes)
+    if (!groupForm.persistent_probe_interval_minutes.trim() || !Number.isInteger(persistentProbeInterval) || persistentProbeInterval < 1 || persistentProbeInterval > 1440) {
+      toast.error("Persistent 自动探测间隔必须是 1 到 1440 分钟的整数")
+      return
     }
     const retryCount = Math.max(0, Math.min(10, Number(groupForm.retry_count) || 0))
     const responseValidationRetryInput = Number(groupForm.response_validation_retry_count)
@@ -1171,6 +1214,8 @@ export function GatewayPage() {
       stream_preconnect_multihop_enabled: groupForm.stream_preconnect_multihop_enabled,
       stream_preconnect_min_delay_ms: preconnectMinDelay,
       stream_preconnect_max_delay_ms: preconnectMaxDelay,
+      persistent_probe_enabled: groupForm.persistent_probe_enabled,
+      persistent_probe_interval_minutes: persistentProbeInterval,
       candy_check_enabled: groupForm.candy_check_enabled,
       candy_check_model: groupForm.candy_check_model.trim(),
       candy_check_interval_minutes: Number(groupForm.candy_check_interval_minutes),
@@ -1590,6 +1635,25 @@ export function GatewayPage() {
       toast.error(e instanceof Error ? e.message : "临时文件能力探测失败")
     } finally {
       setFilesCapabilityBusy(false)
+    }
+  }
+
+  async function probePersistentCapabilities(force = false) {
+    if (!selectedGroup || persistentCapabilityBusy) return
+    setPersistentCapabilityBusy(true)
+    try {
+      const res = await apiFetch<{ items: GatewayPersistentCapabilityResult[]; ok_count: number; total: number }>(
+        `/gateway/groups/${selectedGroup.id}/persistent-capabilities/probe`,
+        { method: "POST", body: JSON.stringify({ force }) },
+      )
+      const next: Record<number, GatewayPersistentCapabilityResult> = {}
+      for (const item of res.items ?? []) next[item.route_id] = item
+      setPersistentCapability(next)
+      toast.success(`Persistent 能力：支持 ${res.ok_count ?? 0} / ${res.total ?? 0}`)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Persistent 能力探测失败")
+    } finally {
+      setPersistentCapabilityBusy(false)
     }
   }
 
@@ -2260,6 +2324,9 @@ export function GatewayPage() {
                         }
                         filesCapability={filesCapability}
                         filesCapabilityBusy={filesCapabilityBusy}
+                        persistentCapability={persistentCapability}
+                        persistentCapabilityBusy={persistentCapabilityBusy}
+                        onProbePersistentCapabilities={(force) => void probePersistentCapabilities(force)}
                         onProbeFilesCapabilities={(force) => void probeFilesCapabilities(force)}
                         onClearCacheHealth={(kind, id, groupID, routeID) =>
 						  void clearCacheHealth(kind, id, groupID, routeID)

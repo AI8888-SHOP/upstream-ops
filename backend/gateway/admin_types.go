@@ -58,6 +58,7 @@ type AuthResult struct {
 type CreateGroupInput struct {
 	SchedulingPolicyInput
 	CandyCheckPolicyInput
+	PersistentCapabilityPolicyInput
 	StreamPreconnectPolicyInput
 	SellRateMultiplier                    *float64 `json:"sell_rate_multiplier"`
 	Name                                  string   `json:"name"`
@@ -105,6 +106,7 @@ type CreateGroupInput struct {
 type UpdateGroupInput struct {
 	SchedulingPolicyInput
 	CandyCheckPolicyInput
+	PersistentCapabilityPolicyInput
 	StreamPreconnectPolicyInput
 	SellRateMultiplier                    optionalFloat64 `json:"sell_rate_multiplier"`
 	Name                                  *string         `json:"name"`

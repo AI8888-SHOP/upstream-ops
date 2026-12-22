@@ -238,6 +238,7 @@ func (a *AdminService) UpdateProvider(id uint, in UpdateProviderInput) (*storage
 	}
 	a.invalidateAllModelsCache()
 	a.invalidateFilesCapabilities()
+	a.invalidatePersistentCapabilities()
 	return item, nil
 }
 
@@ -251,6 +252,7 @@ func (a *AdminService) DeleteProvider(id uint) error {
 	}
 	a.invalidateAllModelsCache()
 	a.invalidateFilesCapabilities()
+	a.invalidatePersistentCapabilities()
 	return nil
 }
 

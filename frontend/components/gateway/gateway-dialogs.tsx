@@ -881,6 +881,23 @@ export function GroupFormDialog({
               可填写 0 到 1,000,000，留空表示未设置，0 表示免费。保存后，历史报表也按当前倍率重新估算；不是实际收款或上游账单。
             </p>
           </div>
+          <div className="space-y-2 rounded-lg border border-border bg-muted/20 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0 flex-1">
+                <Label htmlFor="persistent-probe-enabled">GPT-6.3 Persistent 能力定时探测</Label>
+                <p className="text-[11px] leading-5 text-muted-foreground">
+                  每周期对启用路由发送最小 GPT-6.3 Astra Persistent 流式请求；后续 Persistent 请求优先使用探测为支持的路由，未知或不支持的路由保留为后备。会消耗少量上游 Token。
+                </p>
+              </div>
+              <Switch id="persistent-probe-enabled" className="shrink-0" checked={groupForm.persistent_probe_enabled} onCheckedChange={(v) => setGroupForm({ ...groupForm, persistent_probe_enabled: v })} />
+            </div>
+            {groupForm.persistent_probe_enabled && (
+              <div className="space-y-1">
+                <Label htmlFor="persistent-probe-interval">自动探测间隔（分钟）</Label>
+                <Input id="persistent-probe-interval" type="number" min={1} max={1440} step={1} value={groupForm.persistent_probe_interval_minutes} onChange={(e) => setGroupForm({ ...groupForm, persistent_probe_interval_minutes: e.target.value })} />
+              </div>
+            )}
+          </div>
           <CandyCheckSettings form={groupForm} onChange={setGroupForm} />
           <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/20 p-3">
             <div className="min-w-0 flex-1">

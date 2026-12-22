@@ -16,23 +16,24 @@ import (
 
 // Scheduler 周期性任务调度器。
 type Scheduler struct {
-	cfg           config.SchedulerConfig
-	log           *slog.Logger
-	cron          *cron.Cron
-	monitor       *monitor.Service
-	monLogs       *storage.MonitorLogs
-	gatewayUsage  *storage.GatewayUsageLogs
-	syncLogs      *storage.UpstreamSyncLogs
-	rates         *storage.Rates
-	notifies      *storage.Notifications
-	announcements *storage.UpstreamAnnouncements
-	captchas      *storage.Captchas
-	cipher        *crypto.Cipher
-	upstreamSync  upstreamSyncService
-	gatewayResort gatewayRateResortService
-	gatewayProbe  gatewayModelCooldownProbeService
-	gatewayCandy  interface{ RunCandyChecks(context.Context) }
-	proxy         config.ProxyConfig
+	cfg               config.SchedulerConfig
+	log               *slog.Logger
+	cron              *cron.Cron
+	monitor           *monitor.Service
+	monLogs           *storage.MonitorLogs
+	gatewayUsage      *storage.GatewayUsageLogs
+	syncLogs          *storage.UpstreamSyncLogs
+	rates             *storage.Rates
+	notifies          *storage.Notifications
+	announcements     *storage.UpstreamAnnouncements
+	captchas          *storage.Captchas
+	cipher            *crypto.Cipher
+	upstreamSync      upstreamSyncService
+	gatewayResort     gatewayRateResortService
+	gatewayProbe      gatewayModelCooldownProbeService
+	gatewayCandy      interface{ RunCandyChecks(context.Context) }
+	gatewayPersistent interface{ RunPersistentCapabilityProbes(context.Context) }
+	proxy             config.ProxyConfig
 }
 
 type upstreamSyncService interface {
@@ -101,6 +102,10 @@ func (s *Scheduler) SetGatewayCandyCheck(service interface{ RunCandyChecks(conte
 	s.gatewayCandy = service
 }
 
+func (s *Scheduler) SetGatewayPersistentProbe(service interface{ RunPersistentCapabilityProbes(context.Context) }) {
+	s.gatewayPersistent = service
+}
+
 // Start 注册 cron 任务并启动。
 func (s *Scheduler) Start() error {
 	if s.cfg.BalanceCron != "" {
@@ -131,6 +136,15 @@ func (s *Scheduler) Start() error {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 			defer cancel()
 			s.gatewayCandy.RunCandyChecks(ctx)
+		}); err != nil {
+			return err
+		}
+	}
+	if s.gatewayPersistent != nil {
+		if _, err := s.cron.AddFunc("@every 30s", func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+			defer cancel()
+			s.gatewayPersistent.RunPersistentCapabilityProbes(ctx)
 		}); err != nil {
 			return err
 		}

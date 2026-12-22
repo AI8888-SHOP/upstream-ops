@@ -692,6 +692,11 @@ func (r *GatewayGroups) Update(item *GatewayGroup) error {
 		}
 		// Removing the lease generation also prevents off/on or A/B/A edits
 		// from resurrecting a result produced under an earlier configuration.
+		if previous.GatewayPersistentCapabilityPolicy != item.GatewayPersistentCapabilityPolicy {
+			if err := tx.Where("route_id IN (?)", tx.Model(&GatewayRoute{}).Select("id").Where("gateway_group_id = ?", item.ID)).Delete(&GatewayRoutePersistentCapability{}).Error; err != nil {
+				return err
+			}
+		}
 		if previous.GatewayCandyCheckPolicy != item.GatewayCandyCheckPolicy || previous.ModelMappingJSON != item.ModelMappingJSON || previous.UserAgent != item.UserAgent {
 			return tx.Where("route_id IN (?)", tx.Model(&GatewayRoute{}).Select("id").Where("gateway_group_id = ?", item.ID)).Delete(&GatewayRouteCandyCheck{}).Error
 		}
@@ -715,6 +720,9 @@ func (r *GatewayGroups) Delete(id uint) error {
 			return err
 		}
 		if len(routeIDs) > 0 {
+			if err := tx.Where("route_id IN ?", routeIDs).Delete(&GatewayRoutePersistentCapability{}).Error; err != nil {
+				return err
+			}
 			if err := tx.Where("route_id IN ?", routeIDs).Delete(&GatewayRouteCandyCheck{}).Error; err != nil {
 				return err
 			}
@@ -1600,6 +1608,9 @@ func (r *GatewayRoutes) ListByGroupID(groupID uint) ([]GatewayRoute, error) {
 		if err := r.loadCandyChecks(loaded); err != nil {
 			return nil, err
 		}
+		if err := r.loadPersistentCapabilities(loaded); err != nil {
+			return nil, err
+		}
 		return loaded, nil
 	}, nil)
 	if err != nil {
@@ -1624,6 +1635,9 @@ func (r *GatewayRoutes) FindByID(id uint) (*GatewayRoute, error) {
 		return nil, err
 	}
 	if err := r.loadCandyChecks(list); err != nil {
+		return nil, err
+	}
+	if err := r.loadPersistentCapabilities(list); err != nil {
 		return nil, err
 	}
 	item = list[0]
@@ -1945,6 +1959,9 @@ func (r *GatewayRoutes) SaveForGroup(groupID uint, list []GatewayRoute) error {
 					}
 				}
 				if !sameSource {
+					if err := tx.Where("route_id = ?", list[i].ID).Delete(&GatewayRoutePersistentCapability{}).Error; err != nil {
+						return err
+					}
 					if err := tx.Where("route_id = ?", list[i].ID).Delete(&GatewayRouteModelCooldown{}).Error; err != nil {
 						return err
 					}
@@ -1966,6 +1983,9 @@ func (r *GatewayRoutes) SaveForGroup(groupID uint, list []GatewayRoute) error {
 		for id := range byID {
 			if _, ok := keep[id]; ok {
 				continue
+			}
+			if err := tx.Where("route_id = ?", id).Delete(&GatewayRoutePersistentCapability{}).Error; err != nil {
+				return err
 			}
 			if err := tx.Where("route_id = ?", id).Delete(&GatewayRouteCandyCheck{}).Error; err != nil {
 				return err
@@ -3015,8 +3035,8 @@ func (r *GatewayRoutes) NoteSuccessForPauseError(id uint) error {
 
 // GatewayUsageLogs 使用记录仓储。
 type GatewayUsageLogs struct {
-	db      *gorm.DB
-	statsMu sync.Mutex
+	db         *gorm.DB
+	statsMu    sync.Mutex
 	statsEpoch uint64
 	// statsQueryMu serializes expensive aggregate refreshes across distinct
 	// dashboard filter keys. Per-key single-flight alone still allows a

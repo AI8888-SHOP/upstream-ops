@@ -222,6 +222,9 @@ type RoutesPanelProps = {
   onProbeModelCooldown: (routeID: number, model: string) => void
   filesCapability?: Record<number, import("@/lib/api-types").GatewayFilesCapabilityResult>
   filesCapabilityBusy?: boolean
+  persistentCapability?: Record<number, import("@/lib/api-types").GatewayPersistentCapabilityResult>
+  persistentCapabilityBusy?: boolean
+  onProbePersistentCapabilities?: (force?: boolean) => void
   onProbeFilesCapabilities?: (force?: boolean) => void
   onClearCacheHealth: (sourceKind: GatewayRouteSourceKind, sourceID: number, gatewayGroupID?: number, routeID?: number) => void
   onShowPauseError: (route: Partial<GatewayRoute>) => void
@@ -253,6 +256,9 @@ export function RoutesPanel({
   onProbeModelCooldown,
   filesCapability,
   filesCapabilityBusy,
+  persistentCapability,
+  persistentCapabilityBusy,
+  onProbePersistentCapabilities,
   onProbeFilesCapabilities,
   onClearCacheHealth,
   onShowPauseError,
@@ -317,6 +323,16 @@ export function RoutesPanel({
         title="用无效 MP4 探测每条启用路由的 /v1/files 支持情况（不调用模型、不保存文件）"
       >
         {filesCapabilityBusy ? "探测中…" : "探测临时文件能力"}
+      </Button>
+      <Button
+        size="sm"
+        variant="outline"
+        className="h-9"
+        onClick={() => onProbePersistentCapabilities?.()}
+        disabled={busy || persistentCapabilityBusy}
+        title="用 GPT-6.3 Astra persistent 最小流式请求探测每条启用路由"
+      >
+        {persistentCapabilityBusy ? "探测中…" : "探测 Persistent 能力"}
       </Button>
       <Button
         size="sm"
@@ -827,6 +843,19 @@ export function RoutesPanel({
                       ) : null}
                     </div>
                   ) : null}
+                  {r.id ? (() => {
+                    const pcap = persistentCapability?.[r.id] ?? r.persistent_capability ?? undefined
+                    if (!pcap) return <div className="mt-1 text-[10px] text-muted-foreground">Persistent：未探测</div>
+                    return (
+                      <Badge
+                        variant={pcap.supported ? "secondary" : "outline"}
+                        className="mt-1 mr-1 px-1.5 text-[10px]"
+                        title={`${pcap.label} · HTTP ${pcap.status_code}${pcap.reason ? ` · ${pcap.reason}` : ""}${pcap.probe_model ? ` · ${pcap.probe_model}` : ""}${pcap.from_cache ? " · 缓存" : ""}`}
+                      >
+                        Persistent：{pcap.supported ? "支持" : pcap.status === "unsupported" ? "不支持" : "未知"}
+                      </Badge>
+                    )
+                  })() : null}
                   {r.id ? (() => {
                     const cap = filesCapability?.[r.id]
                     if (!cap) return <div className="mt-1 text-[10px] text-muted-foreground">临时文件：未探测</div>

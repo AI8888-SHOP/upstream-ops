@@ -246,6 +246,7 @@ func AutoMigrate(db *gorm.DB) error {
 		&GatewayRoute{},
 		&GatewayVideoTaskBinding{},
 		&GatewayRouteCandyCheck{},
+		&GatewayRoutePersistentCapability{},
 		&GatewayCandyCheckEvent{},
 		&GatewayCandyCheckSharedResult{},
 		&GatewayRouteModelCooldown{},

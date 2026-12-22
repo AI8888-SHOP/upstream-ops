@@ -697,6 +697,8 @@ export interface GatewayGroup {
   stream_preconnect_min_delay_ms?: number
   /** 握手随机延迟上限，不小于下限且不超过 60000 毫秒。 */
   stream_preconnect_max_delay_ms?: number
+  persistent_probe_enabled?: boolean
+  persistent_probe_interval_minutes?: number
   candy_check_enabled?: boolean
   candy_check_model?: string
   candy_check_interval_minutes?: number
@@ -966,6 +968,7 @@ export interface GatewayRoute {
   cache_health_manual_clear_until?: string | null
   model_cooldowns?: Record<string, GatewayRouteModelCooldown>
   candy_check?: GatewayRouteCandyCheck
+  persistent_capability?: GatewayPersistentCapabilityResult | null
   created_at: string
   updated_at: string
 }
@@ -1004,6 +1007,24 @@ export interface GatewayFilesCapabilityResponse {
   items: GatewayFilesCapabilityResult[]
   ok_count: number
   total: number
+}
+
+export interface GatewayPersistentCapabilityResult {
+  route_id: number
+  channel_id?: number
+  provider_id?: number
+  source_group_id?: number | null
+  source_group_name?: string
+  label: string
+  enabled: boolean
+  supported: boolean
+  status: "supported" | "unsupported" | "unknown"
+  probe_model?: string
+  status_code: number
+  checked_at?: string | null
+  next_probe_at?: string | null
+  reason?: string
+  from_cache: boolean
 }
 
 export interface GatewayModelTestResult {

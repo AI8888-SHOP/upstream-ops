@@ -223,6 +223,7 @@ func (a *AdminService) SaveRoutes(groupID uint, inputs []RouteInput) ([]storage.
 	}
 	a.invalidateModelsCache(groupID)
 	a.invalidateFilesCapabilities()
+	a.invalidatePersistentCapabilities()
 	return a.ListRoutes(groupID)
 }
 

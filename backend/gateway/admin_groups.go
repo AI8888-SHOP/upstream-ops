@@ -206,6 +206,10 @@ func (a *AdminService) CreateGroup(in CreateGroupInput) (*storage.GatewayGroup, 
 		return nil, err
 	}
 	item.GatewayCandyCheckPolicy = storage.GatewayCandyCheckPolicy{CandyCheckIntervalMinutes: 5, CandyCheckCooldownMinutes: 10, CandyCheckReasoningEffort: "medium"}
+	item.GatewayPersistentCapabilityPolicy = storage.GatewayPersistentCapabilityPolicy{PersistentProbeIntervalMinutes: 10}
+	if err := applyPersistentCapabilityPolicy(&item.GatewayPersistentCapabilityPolicy, in.PersistentCapabilityPolicyInput); err != nil {
+		return nil, err
+	}
 	if err := applyCandyCheckPolicy(&item.GatewayCandyCheckPolicy, in.CandyCheckPolicyInput); err != nil {
 		return nil, err
 	}
@@ -308,6 +312,9 @@ func (a *AdminService) UpdateGroup(id uint, in UpdateGroupInput) (*storage.Gatew
 		return nil, err
 	}
 	if err := applyCandyCheckPolicy(&item.GatewayCandyCheckPolicy, in.CandyCheckPolicyInput); err != nil {
+		return nil, err
+	}
+	if err := applyPersistentCapabilityPolicy(&item.GatewayPersistentCapabilityPolicy, in.PersistentCapabilityPolicyInput); err != nil {
 		return nil, err
 	}
 	if err := applySchedulingPolicy(&item.GatewaySchedulerPolicy, in.SchedulingPolicyInput); err != nil {

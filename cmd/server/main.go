@@ -168,6 +168,7 @@ func main() {
 		svc := scheduler.New(scfg, monitorSvc, monLogs, gatewayUsage, syncLogs, rates, notifies, announcements, captchas, cipher, syncSvc, gatewaySvc, pcfg, log)
 		svc.SetGatewayModelCooldownProbe(gatewaySvc)
 		svc.SetGatewayCandyCheck(gatewaySvc)
+		svc.SetGatewayPersistentProbe(gatewaySvc)
 		return svc
 	}
 	sch := schedulerFactory(cfg.Scheduler, cfg.Proxy)

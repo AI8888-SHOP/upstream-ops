@@ -174,6 +174,7 @@ func (rt *Runtime) orderDispatchCandidates(candidates []ScoredRoute, r *adaptive
 		ordered = rt.orderExplicitRoutePriorities(ordered, recovery)
 		ordered = rt.filterPreviouslyFailedRequestRoutes(ordered, affinity)
 	}
+	ordered = rt.persistentPreferenceCandidates(ordered, r, now)
 	// File-backed video_read must stay on the route that accepted the upload.
 	if filePin := fileRoutePin(affinity); filePin != 0 {
 		for i := range ordered {

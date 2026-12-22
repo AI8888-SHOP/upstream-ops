@@ -184,3 +184,13 @@ func (s *Service) invalidateModelsCache(groupID uint) {
 func (s *Service) ProbeGroupFilesCapabilities(ctx context.Context, groupID uint, force bool) ([]FilesCapabilityResult, error) {
 	return s.admin().ProbeGroupFilesCapabilities(ctx, groupID, force)
 }
+
+// ProbeGroupPersistentCapabilities returns Persistent capability observations for enabled routes.
+func (s *Service) ProbeGroupPersistentCapabilities(ctx context.Context, groupID uint, force bool, probeModel string) ([]PersistentCapabilityResult, error) {
+	return s.Admin.ProbeGroupPersistentCapabilities(ctx, groupID, force, probeModel)
+}
+
+// ProbeRoutePersistentCapability runs or reads one route's Persistent capability result.
+func (s *Service) ProbeRoutePersistentCapability(ctx context.Context, routeID uint, force bool, probeModel string) (PersistentCapabilityResult, error) {
+	return s.Admin.ProbeRoutePersistentCapability(ctx, routeID, force, probeModel)
+}
