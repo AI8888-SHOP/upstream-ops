@@ -14,7 +14,8 @@ import (
 // Cipher 对敏感字段做对称加密。主密钥通过 APP_SECRET 环境变量配置，长度任意，
 // 内部统一 sha256 衍生 32 字节 AES key。
 type Cipher struct {
-	aead cipher.AEAD
+	aead     cipher.AEAD
+	material []byte
 }
 
 func NewCipher(key string) (*Cipher, error) {
@@ -30,7 +31,7 @@ func NewCipher(key string) (*Cipher, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Cipher{aead: aead}, nil
+	return &Cipher{aead: aead, material: sum[:]}, nil
 }
 
 func (c *Cipher) Encrypt(plain string) (string, error) {
@@ -63,4 +64,14 @@ func (c *Cipher) Decrypt(cipherText string) (string, error) {
 		return "", err
 	}
 	return string(plain), nil
+}
+
+// SecretFingerprint 返回主密钥的不可逆指纹，用于派生与该密钥绑定的
+// 校验值（例如一次性恢复码哈希），不会暴露主密钥本身。
+func (c *Cipher) SecretFingerprint() string {
+	if c == nil {
+		return ""
+	}
+	sum := sha256.Sum256(c.material)
+	return base64.RawURLEncoding.EncodeToString(sum[:])
 }

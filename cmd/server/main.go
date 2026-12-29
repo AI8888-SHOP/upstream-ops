@@ -115,6 +115,7 @@ func main() {
 	authSessions := storage.NewAuthSessions(db)
 	captchas := storage.NewCaptchas(db)
 	notifies := storage.NewNotifications(db)
+	adminTOTPs := storage.NewAdminTOTPs(db)
 	announcements := storage.NewUpstreamAnnouncements(db)
 	rates := storage.NewRates(db)
 	monLogs := storage.NewMonitorLogs(db)
@@ -218,6 +219,7 @@ func main() {
 		Sessions:             authSessions,
 		Captchas:             captchas,
 		Notifies:             notifies,
+		AdminTOTPs:           adminTOTPs,
 		Announcements:        announcements,
 		Rates:                rates,
 		MonLogs:              monLogs,

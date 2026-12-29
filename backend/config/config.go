@@ -625,8 +625,13 @@ func Save(path string, cfg *Config) error {
 	if err != nil {
 		return fmt.Errorf("marshal config: %w", err)
 	}
-	if err := os.WriteFile(path, body, 0o644); err != nil {
+	// 配置里有管理员密码、代理密码和各类 token，不能给其他本地用户可读。
+	if err := os.WriteFile(path, body, 0o600); err != nil {
 		return fmt.Errorf("write config: %w", err)
+	}
+	// WriteFile 不改变已存在文件的权限，旧部署需要显式收紧。
+	if err := os.Chmod(path, 0o600); err != nil {
+		return fmt.Errorf("chmod config: %w", err)
 	}
 	return nil
 }

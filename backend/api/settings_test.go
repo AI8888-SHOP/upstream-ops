@@ -71,6 +71,10 @@ func TestSaveSettingsKeepsAppVersion(t *testing.T) {
 	if got.Gateway.RouteBatchConcurrency != 8 || got.Gateway.ForwardTimeoutSeconds != 600 {
 		t.Fatalf("gateway = %#v", got.Gateway)
 	}
+	// 空白密码表示"保持不变"，不能把已配置的凭据清空。
+	if got.Auth.Password != "" && got.Auth.Enabled {
+		t.Fatalf("auth password should stay empty when input is blank")
+	}
 	if got.Gateway.CacheHitRateMinimumRequests != 25 {
 		t.Fatalf("cache health minimum requests = %d, want 25", got.Gateway.CacheHitRateMinimumRequests)
 	}

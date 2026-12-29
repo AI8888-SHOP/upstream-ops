@@ -128,9 +128,10 @@ func (s *Service) TokenTTL() time.Duration { return s.tokenTTL }
 //   - "/api/auth/login"
 func (s *Service) Middleware() gin.HandlerFunc {
 	whitelist := map[string]struct{}{
-		"/healthz":        {},
-		"/api/version":    {},
-		"/api/auth/login": {},
+		"/healthz":             {},
+		"/api/version":         {},
+		"/api/auth/login":      {},
+		"/api/auth/login/totp": {},
 	}
 	return func(c *gin.Context) {
 		if _, ok := whitelist[c.FullPath()]; ok {

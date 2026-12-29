@@ -22,7 +22,8 @@ interface AuthContextValue {
   username: string | null
   /** 后端关闭了鉴权（AUTH_ENABLED=false），整套 UI 当作"已登录"渲染。 */
   authDisabled: boolean
-  login: (username: string, password: string) => Promise<void>
+  login: (username: string, password: string) => Promise<LoginOutcome>
+  loginTOTP: (challenge: string, code: string, recoveryCode?: string) => Promise<void>
   logout: () => void
 }
 
@@ -33,7 +34,12 @@ interface LoginResponse {
   expires_at?: number
   username: string
   auth_disabled?: boolean
+  /** 已启用两步验证：需要拿这张挑战票据去换 token。 */
+  totp_required?: boolean
+  challenge?: string
 }
+
+export type LoginOutcome = { totpRequired: true; challenge: string } | { totpRequired: false }
 
 interface MeResponse {
   username: string
@@ -85,12 +91,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => setUnauthorizedHandler(null)
   }, [])
 
-  const login = useCallback(async (u: string, p: string) => {
+  const login = useCallback(async (u: string, p: string): Promise<LoginOutcome> => {
     const res = await apiFetch<LoginResponse>("/auth/login", {
       method: "POST",
       body: JSON.stringify({ username: u, password: p }),
       skipAuthErrorHandler: true,
     })
+    if (res.totp_required && res.challenge) {
+      // 密码对但还需要验证码：此时不发 token，前端切到验证码输入。
+      return { totpRequired: true, challenge: res.challenge }
+    }
     if (res.token) {
       setToken(res.token)
     }
@@ -99,7 +109,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     setUsername(res.username)
     setStatus("authenticated")
+    return { totpRequired: false }
   }, [])
+
+  const loginTOTP = useCallback(
+    async (challenge: string, code: string, recoveryCode?: string) => {
+      const res = await apiFetch<LoginResponse>("/auth/login/totp", {
+        method: "POST",
+        body: JSON.stringify({
+          challenge,
+          code: code || undefined,
+          recovery_code: recoveryCode || undefined,
+        }),
+        skipAuthErrorHandler: true,
+      })
+      if (res.token) setToken(res.token)
+      setUsername(res.username)
+      setStatus("authenticated")
+    },
+    [],
+  )
 
   const logout = useCallback(() => {
     // 鉴权关闭时 logout 按钮在 UI 上不会展示，这里仍保留兜底逻辑
@@ -110,8 +139,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const value = useMemo(
-    () => ({ status, username, authDisabled, login, logout }),
-    [status, username, authDisabled, login, logout],
+    () => ({ status, username, authDisabled, login, loginTOTP, logout }),
+    [status, username, authDisabled, login, loginTOTP, logout],
   )
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }

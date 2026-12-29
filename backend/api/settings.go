@@ -41,15 +41,22 @@ func getSettingsConfig(c *gin.Context, d *Deps) {
 		fail(c, http.StatusInternalServerError, err)
 		return
 	}
+	// 密码与令牌签名密钥不回显明文：GET 只告诉前端"是否已设置"。
+	// 直接回显会让任何能拿到 token 的人（或浏览器缓存）读走管理员凭据。
+	authView := cfg.Auth
+	authView.Password = ""
+	authView.TokenSecret = ""
+	proxyView := cfg.Proxy
+	proxyView.Password = ""
 	c.JSON(http.StatusOK, gin.H{
 		"data": gin.H{
 			"config_path": d.Runtime.ConfigPath(),
 			"config": settingsConfigView{
 				App:           cfg.App,
-				Auth:          cfg.Auth,
+				Auth:          authView,
 				Scheduler:     cfg.Scheduler,
 				Notifications: cfg.Notifications,
-				Proxy:         cfg.Proxy,
+				Proxy:         proxyView,
 				Upstream:      cfg.Upstream.WithDefaults(),
 				Gateway:       cfg.Gateway.WithDefaults(),
 			},
@@ -73,10 +80,22 @@ func saveSettingsConfig(c *gin.Context, d *Deps) {
 
 	cfg.App.Title = in.App.Title
 	cfg.App.NotificationPrefix = in.App.NotificationPrefix
-	cfg.Auth = in.Auth
+	// 空值表示"保持不变"，避免前端不回显导致的误清空。
+	nextAuth := in.Auth
+	if nextAuth.Password == "" {
+		nextAuth.Password = cfg.Auth.Password
+	}
+	if nextAuth.TokenSecret == "" {
+		nextAuth.TokenSecret = cfg.Auth.TokenSecret
+	}
+	cfg.Auth = nextAuth
 	cfg.Scheduler = in.Scheduler
 	cfg.Notifications = in.Notifications
-	cfg.Proxy = in.Proxy
+	nextProxy := in.Proxy
+	if nextProxy.Password == "" {
+		nextProxy.Password = cfg.Proxy.Password
+	}
+	cfg.Proxy = nextProxy
 	cfg.Upstream = in.Upstream.WithDefaults()
 	cfg.Gateway = in.Gateway.WithDefaults()
 

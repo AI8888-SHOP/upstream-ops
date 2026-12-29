@@ -61,6 +61,7 @@ type Deps struct {
 	Sessions             *storage.AuthSessions
 	Captchas             *storage.Captchas
 	Notifies             *storage.Notifications
+	AdminTOTPs           *storage.AdminTOTPs
 	Announcements        *storage.UpstreamAnnouncements
 	Rates                *storage.Rates
 	MonLogs              *storage.MonitorLogs
@@ -80,18 +81,34 @@ type Deps struct {
 	Frontend fs.FS
 }
 
+// securityHeaders 给管理页和管理 API 加基础防护头。
+//
+// 这些头不替代鉴权，只是减少点击劫持、MIME 嗅探和 referrer 泄露的收益：
+// 后台是单页应用，嵌入第三方 iframe 没有正当用途。
+func securityHeaders() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		h := c.Writer.Header()
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "same-origin")
+		c.Next()
+	}
+}
+
 // Register 把所有路由挂到给定 gin engine。
 func Register(r *gin.Engine, d *Deps) {
+	r.Use(securityHeaders())
 	r.GET("/healthz", func(c *gin.Context) {
 		sqlDB, err := d.DB.DB()
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"status": "down", "err": err.Error()})
+			// 健康检查是未鉴权端点，只报状态不报内部细节。
+			c.JSON(http.StatusInternalServerError, gin.H{"status": "down"})
 			return
 		}
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
 		defer cancel()
 		if err := sqlDB.PingContext(ctx); err != nil {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "db_down", "err": err.Error()})
+			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "db_down"})
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"status": "ok", "version": global.VERSION})
@@ -169,4 +186,13 @@ func registerFrontend(r *gin.Engine, dist fs.FS) {
 // fail 统一错误响应。
 func fail(c *gin.Context, status int, err error) {
 	c.JSON(status, gin.H{"error": err.Error()})
+}
+
+// CipherSecret 返回用于派生恢复码哈希的密钥材料。没有加密器时返回空串，
+// 此时两步验证接口会按不可用处理，避免把密钥明文落库。
+func (d *Deps) CipherSecret() string {
+	if d == nil || d.Cipher == nil {
+		return ""
+	}
+	return d.Cipher.SecretFingerprint()
 }

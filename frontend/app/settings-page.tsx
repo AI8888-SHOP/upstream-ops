@@ -34,6 +34,7 @@ import { CaptchaFormDialog } from "@/components/monitor/captcha-form-dialog";
 import { NotificationFormDialog } from "@/components/monitor/notification-form-dialog";
 import { UpstreamSyncSettings } from "@/components/settings/upstream-sync-settings";
 import { ApplicationUpdater } from "@/components/settings/application-updater";
+import { AdminTOTPCard } from "@/components/settings/admin-totp-card";
 import { apiFetch } from "@/lib/api";
 import { useTriggerRefresh } from "@/lib/refresh-context";
 import type {
@@ -525,6 +526,7 @@ export default function SettingsPage() {
                 >
                   <Input
                     value={form.auth.password}
+                    placeholder="留空表示不修改"
                     onChange={(e) =>
                       setForm((prev) =>
                         prev
@@ -543,6 +545,7 @@ export default function SettingsPage() {
                 >
                   <Input
                     value={form.auth.tokenSecret}
+                    placeholder="留空表示沿用现有密钥"
                     onChange={(e) =>
                       setForm((prev) =>
                         prev
@@ -559,6 +562,14 @@ export default function SettingsPage() {
                   />
                 </Field>
               </div>
+            </SectionCard>
+
+            <SectionCard
+              icon={<ShieldCheck className="size-4 text-amber-600" />}
+              title="两步验证（2FA）"
+              description="为后台登录增加动态验证码，绑定状态保存在数据库，登录时立即生效。"
+            >
+              <AdminTOTPCard />
             </SectionCard>
 
             <SectionCard
@@ -1542,6 +1553,7 @@ export default function SettingsPage() {
                 <Input
                   type="password"
                   value={form.proxy.password}
+                  placeholder="留空表示不修改"
                   onChange={(e) =>
                     setForm((prev) =>
                       prev
