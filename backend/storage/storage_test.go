@@ -1902,14 +1902,47 @@ func TestGatewayUsageCleanupRemovesOrphanSettlements(t *testing.T) {
 	if err := logs.Create(usage); err != nil {
 		t.Fatalf("create usage: %v", err)
 	}
+	retainedUsage := &GatewayUsageLog{
+		GatewayKeyID: key.ID, RequestID: "retained-request", Attempt: 1,
+		ActualCost: 0.25, Winner: true, Success: true, CreatedAt: time.Now(),
+	}
+	if err := logs.Create(retainedUsage); err != nil {
+		t.Fatalf("create retained usage: %v", err)
+	}
+	mixedOldUsage := &GatewayUsageLog{
+		GatewayKeyID: key.ID, RequestID: "mixed-request", Attempt: 1,
+		ActualCost: 0.1, Winner: false, Success: false, CreatedAt: time.Now().Add(-time.Hour),
+	}
+	if err := logs.Create(mixedOldUsage); err != nil {
+		t.Fatalf("create mixed old usage: %v", err)
+	}
+	mixedRecentUsage := &GatewayUsageLog{
+		GatewayKeyID: key.ID, RequestID: mixedOldUsage.RequestID, Attempt: 2,
+		ActualCost: 0.2, Winner: true, Success: true, CreatedAt: time.Now(),
+	}
+	if err := logs.Create(mixedRecentUsage); err != nil {
+		t.Fatalf("create mixed recent usage: %v", err)
+	}
 	if _, err := logs.FinalizeRequest(GatewayFinalizeRequestInput{
 		RequestID: usage.RequestID, GatewayKeyID: key.ID, Delivered: true,
 		WinnerAttempt: 1, WinnerUsageLogID: usage.ID,
 	}); err != nil {
 		t.Fatalf("finalize usage: %v", err)
 	}
+	if _, err := logs.FinalizeRequest(GatewayFinalizeRequestInput{
+		RequestID: retainedUsage.RequestID, GatewayKeyID: key.ID, Delivered: true,
+		WinnerAttempt: 1, WinnerUsageLogID: retainedUsage.ID,
+	}); err != nil {
+		t.Fatalf("finalize retained usage: %v", err)
+	}
+	if _, err := logs.FinalizeRequest(GatewayFinalizeRequestInput{
+		RequestID: mixedRecentUsage.RequestID, GatewayKeyID: key.ID, Delivered: true,
+		WinnerAttempt: 2, WinnerUsageLogID: mixedRecentUsage.ID,
+	}); err != nil {
+		t.Fatalf("finalize mixed usage: %v", err)
+	}
 	deleted, err := logs.DeleteBefore(time.Now().Add(-time.Minute))
-	if err != nil || deleted != 1 {
+	if err != nil || deleted != 2 {
 		t.Fatalf("delete before = %d, err=%v", deleted, err)
 	}
 	var finalizationCount, settlementCount int64
@@ -1921,6 +1954,26 @@ func TestGatewayUsageCleanupRemovesOrphanSettlements(t *testing.T) {
 	}
 	if finalizationCount != 0 || settlementCount != 0 {
 		t.Fatalf("cleanup left finalization=%d settlement=%d", finalizationCount, settlementCount)
+	}
+	var retainedFinalizationCount, retainedSettlementCount int64
+	if err := db.Model(&GatewayRequestFinalization{}).Where("request_id = ?", retainedUsage.RequestID).Count(&retainedFinalizationCount).Error; err != nil {
+		t.Fatalf("count retained finalizations: %v", err)
+	}
+	if err := db.Model(&GatewayWinnerSettlement{}).Where("request_id = ?", retainedUsage.RequestID).Count(&retainedSettlementCount).Error; err != nil {
+		t.Fatalf("count retained settlements: %v", err)
+	}
+	if retainedFinalizationCount != 1 || retainedSettlementCount != 1 {
+		t.Fatalf("cleanup removed retained snapshots: finalization=%d, settlement=%d", retainedFinalizationCount, retainedSettlementCount)
+	}
+	var mixedFinalizationCount, mixedSettlementCount int64
+	if err := db.Model(&GatewayRequestFinalization{}).Where("request_id = ?", mixedRecentUsage.RequestID).Count(&mixedFinalizationCount).Error; err != nil {
+		t.Fatalf("count mixed finalizations: %v", err)
+	}
+	if err := db.Model(&GatewayWinnerSettlement{}).Where("request_id = ?", mixedRecentUsage.RequestID).Count(&mixedSettlementCount).Error; err != nil {
+		t.Fatalf("count mixed settlements: %v", err)
+	}
+	if mixedFinalizationCount != 1 || mixedSettlementCount != 1 {
+		t.Fatalf("cleanup removed mixed snapshots: finalization=%d, settlement=%d", mixedFinalizationCount, mixedSettlementCount)
 	}
 }
 
