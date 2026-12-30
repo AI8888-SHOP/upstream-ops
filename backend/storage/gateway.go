@@ -3459,11 +3459,16 @@ func (r *GatewayUsageLogs) DeleteBefore(before time.Time) (int64, error) {
 		deleted = res.RowsAffected
 		// Usage rows are the source of truth for retention. Remove settlement
 		// snapshots only after their request has no remaining attempt rows.
-		remaining := tx.Model(&GatewayUsageLog{}).Select("request_id")
-		if err := tx.Where("request_id NOT IN (?)", remaining).Delete(&GatewayWinnerSettlement{}).Error; err != nil {
+		settled := tx.Model(&GatewayUsageLog{}).
+			Select("1").
+			Where("gateway_usage_logs.request_id = gateway_winner_settlements.request_id")
+		if err := tx.Model(&GatewayWinnerSettlement{}).Where("NOT EXISTS (?)", settled).Delete(&GatewayWinnerSettlement{}).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("request_id NOT IN (?)", remaining).Delete(&GatewayRequestFinalization{}).Error; err != nil {
+		finalized := tx.Model(&GatewayUsageLog{}).
+			Select("1").
+			Where("gateway_usage_logs.request_id = gateway_request_finalizations.request_id")
+		if err := tx.Model(&GatewayRequestFinalization{}).Where("NOT EXISTS (?)", finalized).Delete(&GatewayRequestFinalization{}).Error; err != nil {
 			return err
 		}
 		if deleted > 0 {
